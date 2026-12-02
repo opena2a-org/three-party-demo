@@ -159,6 +159,15 @@ so `canonical.bin` = `response.txt` || LF || JCS(metadata)): `profile` (`opena2a
 (`stand-in: no timestamp authority`). Strings and integers, nothing else, so JCS is the sorted, unspaced
 serialization.
 
+Entry `hash.sha256` of a record, as the verifier reads it at step 4: it removes the bytes `0x09`, `0x0A`, `0x0B`,
+`0x0C`, `0x0D` and `0x20` (TAB, LF, VT, FF, CR and space) from the start and from the end of the entry, and from
+nowhere inside it, so one of them between two hex digits fails. What is left must be 64 hexadecimal characters; the
+case of the letters is ignored, and the lowercase form is compared with the SHA-256 of `canonical.bin`. No other byte
+is removed or converted: a NUL, a no-break space, a next-line character or a byte order mark around the value fails
+at step 4 with the note that the entry is not 64 hexadecimal characters. The writer writes 64 lowercase hexadecimal
+characters and nothing after them. The format text that `three-party/FORMAT-SOURCE.txt` names allows this: a writer
+may end the entry with one LF, and a verifier ignores surrounding whitespace and letter case.
+
 Offline check output (`offline-check.json`): `runId`, `at` (RFC 3339 UTC), `verifier` (`{entry, sha256, source}`:
 `entry` `three-party/src/verifier/aep-verify.mjs`, `sha256` the hex of that file's bytes as run, `source`
 `written for this demo from the format text, steps 1 to 6`), `pin` (the path of the pin file the check read,

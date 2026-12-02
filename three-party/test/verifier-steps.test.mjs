@@ -12,6 +12,7 @@ import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { pinFileOf } from '../src/record/testkey.mjs';
 import { MANIFEST_FILE, writeRun } from '../src/record/writer.mjs';
@@ -548,6 +549,45 @@ test('step 4: hash.sha256 must be the SHA-256 of canonical.bin; whitespace aroun
   const notHex = /^step 4: hash\.sha256 is not 64 hexadecimal characters$/;
   for (const text of ['', hex.slice(0, 63), `${hex}0`, `${hex.slice(0, 32)} ${hex.slice(32)}`, `sha256:${hex}`, `${hex.slice(0, 63)}g`, `${hex}  response.txt`]) {
     rejectsAt(verdictOn(stored(withEntry(entries, 'hash.sha256', text))), 4, notHex);
+  }
+});
+
+// The bytes CONTRACT.md section 5 declares the verifier removes from both ends
+// of hash.sha256: the `0xNN` tokens of the paragraph that begins "Entry
+// `hash.sha256`". The test throws when the paragraph is not there.
+function declaredHashBytes() {
+  const text = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'CONTRACT.md'), 'utf8');
+  const paragraph = text.split(/\n\s*\n/).find((p) => p.startsWith('Entry `hash.sha256`'));
+  assert.ok(paragraph, 'CONTRACT.md has no paragraph that begins "Entry `hash.sha256`"');
+  const bytes = [...paragraph.matchAll(/`0x([0-9A-F]{2})`/g)].map((m) => parseInt(m[1], 16));
+  assert.ok(bytes.length > 0, 'the paragraph declares no bytes');
+  return bytes;
+}
+
+test('step 4: the bytes CONTRACT.md declares around hash.sha256 are removed at both ends only; any other byte is rejected', { ...LIMIT }, () => {
+  const declared = declaredHashBytes();
+  assert.deepEqual([...declared].sort((a, b) => a - b), [0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x20]);
+  const entries = entriesOf(signer);
+  const hex = entries.get('hash.sha256');
+  const upper = Buffer.from(hex.toString('latin1').toUpperCase(), 'latin1');
+  const notHex = /^step 4: hash\.sha256 is not 64 hexadecimal characters$/;
+  const run = (data) => verdictOn(stored(withEntry(entries, 'hash.sha256', data)));
+  const at = (byte, value, where) => {
+    const b = Buffer.from([byte]);
+    return where === 'before' ? Buffer.concat([b, value]) : where === 'after' ? Buffer.concat([value, b]) : Buffer.concat([value.subarray(0, 32), b, value.subarray(32)]);
+  };
+  for (const byte of declared) {
+    for (const where of ['before', 'after']) {
+      passes(run(at(byte, hex, where)));
+      passes(run(at(byte, upper, where)));
+    }
+    rejectsAt(run(at(byte, hex, 'inside')), 4, notHex);
+  }
+  passes(run(upper));
+  const undeclared = [[0x00], [0xa0], [0x85], [0xef, 0xbb, 0xbf]].map((b) => Buffer.from(b));
+  for (const bytes of undeclared) {
+    rejectsAt(run(Buffer.concat([bytes, hex])), 4, notHex);
+    rejectsAt(run(Buffer.concat([hex, bytes])), 4, notHex);
   }
 });
 
