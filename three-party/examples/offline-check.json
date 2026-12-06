@@ -3,7 +3,7 @@
   "at": "2026-11-15T13:54:10Z",
   "verifier": {
     "entry": "three-party/src/verifier/aep-verify.mjs",
-    "sha256": "6c8c6944b3f42c72f3ead54ffd73589f0ee767d1e0b27224026b248d7d95524e",
+    "sha256": "c84cd4e58e4f937390535e15acf9f5be391a2ceed48bec8936c48b51b3451718",
     "source": "written for this demo from the format text, steps 1 to 6"
   },
   "pin": "../runs.pins/clean-20261115T135409Z.pub.pem",

@@ -145,13 +145,13 @@ const FAILED = Object.freeze({
   ARCHIVE: 'archive',
   // A required entry that is not in the archive.
   ENTRY_MISSING: 'entry missing',
-  // An entry that is present and does not read in the form the format gives
-  // it, whichever step notices it.
+  // An entry that exists and is malformed for its kind, at whatever step
+  // this is found.
   ENTRY_FORM: 'entry form',
-  // Entries that all read, two of which disagree: canonical bytes, digest or
-  // signature.
+  // All entries are well formed, and the contents of two of them do not
+  // match: canonical bytes, digest or signature.
   ENTRIES_DISAGREE: 'entries disagree',
-  // A key that reads and is not one the caller trusts.
+  // A well-formed key that the caller has not pinned.
   KEY_NOT_TRUSTED: 'key not trusted',
   // An error of this verifier, which rejects nothing about the package.
   OWN_ERROR: 'own error',
@@ -159,9 +159,10 @@ const FAILED = Object.freeze({
 
 // The layer of a rejection, as draft-sokolov-rats-aep-composition-07
 // section 12 names them, from what failed: the archive and its entries are
-// record-structure; entries that read and disagree are record-integrity; a
-// key that reads and is not trusted is signer-identity; an error of this
-// verifier is no layer (null). Steps 1 to 6 give no other layer.
+// record-structure; well-formed entries whose contents do not match are
+// record-integrity; a well-formed key that is not pinned is
+// signer-identity; an error of this verifier is no layer (null). Steps 1 to
+// 6 give no other layer.
 function layerOf(failed) {
   if (failed === FAILED.ARCHIVE || failed === FAILED.ENTRY_MISSING || failed === FAILED.ENTRY_FORM) return 'record-structure';
   if (failed === FAILED.ENTRIES_DISAGREE) return 'record-integrity';
