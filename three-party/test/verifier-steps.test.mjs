@@ -8,17 +8,17 @@
 
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { pinFileOf } from '../src/record/testkey.mjs';
 import { MANIFEST_FILE, writeRun } from '../src/record/writer.mjs';
 import { storeZip } from '../src/record/zip.mjs';
 import { makeRun, readJson, removeTempDirs, sha256, tempDir, UNZIP } from './record-support.mjs';
-import { ANSWER_KEYS, buildZip, EARLY_FORM, entriesOf, fileOf, itemsOf, makeSigner, METADATA_CANONICAL, NOT_RUN, REQUIRED, RESPONSE, runVerifier, USAGE } from './verifier-support.mjs';
+import { ANSWER_KEYS, buildZip, EARLY_FORM, entriesOf, fileOf, itemsOf, makeSigner, METADATA_CANONICAL, NOT_RUN, REQUIRED, RESPONSE, runVerifier, USAGE, VERIFIER } from './verifier-support.mjs';
 
 after(removeTempDirs);
 
@@ -36,7 +36,7 @@ before(() => {
 });
 
 // Runs the verifier on the bytes of a package with a pin, and checks what
-// every answer holds: one JSON line with the five keys in their order, the
+// every answer holds: one JSON line with the six keys in their order, the
 // path it was given, the hash of the bytes, and the closing note.
 function verdictOn(bytes, pinFile = signer.pinFile) {
   const file = fileOf(bytes);
@@ -53,17 +53,17 @@ function verdictOn(bytes, pinFile = signer.pinFile) {
 
 function passes(ran, remarks = []) {
   assert.deepEqual(
-    { status: ran.status, verdict: ran.answer.verdict, firstFailingStep: ran.answer.firstFailingStep, notes: ran.answer.notes },
-    { status: 0, verdict: 'pass-1-6', firstFailingStep: null, notes: [...remarks, NOT_RUN] },
+    { status: ran.status, verdict: ran.answer.verdict, firstFailingStep: ran.answer.firstFailingStep, rejectionLayer: ran.answer.rejectionLayer, notes: ran.answer.notes },
+    { status: 0, verdict: 'pass-1-6', firstFailingStep: null, rejectionLayer: null, notes: [...remarks, NOT_RUN] },
   );
 }
 
-// The answer is a rejection at `step`, and the note of that step, the one
-// before the closing note, matches `pattern`.
-function rejectsAt(ran, step, pattern) {
+// The answer is a rejection at `step`, in `layer`, and the note of that step,
+// the one before the closing note, matches `pattern`.
+function rejectsAt(ran, step, layer, pattern) {
   assert.deepEqual(
-    { status: ran.status, verdict: ran.answer.verdict, firstFailingStep: ran.answer.firstFailingStep },
-    { status: 1, verdict: 'reject', firstFailingStep: step },
+    { status: ran.status, verdict: ran.answer.verdict, firstFailingStep: ran.answer.firstFailingStep, rejectionLayer: ran.answer.rejectionLayer },
+    { status: 1, verdict: 'reject', firstFailingStep: step, rejectionLayer: layer },
     JSON.stringify(ran.answer.notes),
   );
   const note = ran.answer.notes.at(-2);
@@ -73,6 +73,12 @@ function rejectsAt(ran, step, pattern) {
 
 const stored = (entries, over) => storeZip(itemsOf(entries, over));
 const withEntry = (entries, name, data) => new Map([...entries].map(([n, d]) => [n, n === name ? Buffer.from(data) : d]));
+
+// The layers of draft-sokolov-rats-aep-composition-07 section 12 that steps 1
+// to 6 give, written out here and not taken from the code under test.
+const STRUCTURE = 'record-structure';
+const INTEGRITY = 'record-integrity';
+const SIGNER = 'signer-identity';
 
 const MIB = 1024 * 1024;
 
@@ -110,7 +116,7 @@ test('on a run written by the tree\'s writer, every record passes steps 1 to 6 w
   for (const record of manifest.records) {
     const file = path.join(run.runDir, record.file);
     const ran = runVerifier([file, '--pin', pin]);
-    assert.deepEqual(ran.answer, { file, sha256: record.sha256, verdict: 'pass-1-6', firstFailingStep: null, notes: [NOT_RUN] }, record.file);
+    assert.deepEqual(ran.answer, { file, sha256: record.sha256, verdict: 'pass-1-6', firstFailingStep: null, rejectionLayer: null, notes: [NOT_RUN] }, record.file);
     assert.equal(ran.answer.sha256, sha256(fs.readFileSync(file)));
     assert.deepEqual({ status: ran.status, stderr: ran.stderr }, { status: 0, stderr: '' });
   }
@@ -124,6 +130,7 @@ test('on a run written by the tree\'s writer, every record passes steps 1 to 6 w
     sha256: manifest.tampered[0].sha256,
     verdict: 'reject',
     firstFailingStep: 3,
+    rejectionLayer: INTEGRITY,
     notes: ['step 3: canonical.bin is neither response.txt, LF, JCS(metadata.json) nor response.txt alone', NOT_RUN],
   });
   assert.equal(ran.status, 1);
@@ -132,7 +139,7 @@ test('on a run written by the tree\'s writer, every record passes steps 1 to 6 w
   const elsewhere = makeRun();
   writeRun(elsewhere.runDir);
   const wrongPin = runVerifier([path.join(run.runDir, manifest.records[0].file), '--pin', pinFileOf(elsewhere.runDir)]);
-  assert.deepEqual({ status: wrongPin.status, verdict: wrongPin.answer.verdict, firstFailingStep: wrongPin.answer.firstFailingStep }, { status: 1, verdict: 'reject', firstFailingStep: 5 });
+  assert.deepEqual({ status: wrongPin.status, verdict: wrongPin.answer.verdict, firstFailingStep: wrongPin.answer.firstFailingStep, rejectionLayer: wrongPin.answer.rejectionLayer }, { status: 1, verdict: 'reject', firstFailingStep: 5, rejectionLayer: SIGNER });
 });
 
 test('a package built here passes steps 1 to 6: stored by the tree\'s writer, and stored and deflated by the builder of these tests', { ...LIMIT }, () => {
@@ -170,32 +177,37 @@ test('step 1: a package that lacks a required entry is rejected and the entry is
   for (const name of REQUIRED) {
     const without = new Map([...entries].filter(([n]) => n !== name));
     const ran = verdictOn(stored(without));
-    rejectsAt(ran, 1, /^step 1: required entry missing: /);
+    rejectsAt(ran, 1, STRUCTURE, /^step 1: required entry missing: /);
     assert.equal(ran.answer.notes[0], `step 1: required entry missing: ${name}`);
   }
   // Two missing entries are both named, and a name in another case is not
   // the entry. (A name in a directory is refused for its slash: the test of
   // entry names below.)
+  const missingNote = (bytes) => {
+    const ran = verdictOn(bytes);
+    assert.equal(ran.answer.rejectionLayer, STRUCTURE);
+    return ran.answer.notes[0];
+  };
   const two = new Map([...entries].filter(([n]) => n !== 'hash.sha256' && n !== 'timestamp.tsr'));
-  assert.equal(verdictOn(stored(two)).answer.notes[0], 'step 1: required entries missing: hash.sha256, timestamp.tsr');
+  assert.equal(missingNote(stored(two)), 'step 1: required entries missing: hash.sha256, timestamp.tsr');
   const renamed = itemsOf(entries).map((item) => (item.name === 'response.txt' ? { ...item, name: 'Response.txt' } : item.name === 'timestamp.tsr' ? { ...item, name: 'TIMESTAMP.TSR' } : item));
-  assert.equal(verdictOn(buildZip(renamed)).answer.notes[0], 'step 1: required entries missing: response.txt, timestamp.tsr');
+  assert.equal(missingNote(buildZip(renamed)), 'step 1: required entries missing: response.txt, timestamp.tsr');
   // An archive with no entry at all.
-  assert.equal(verdictOn(buildZip([])).answer.notes[0], `step 1: required entries missing: ${REQUIRED.join(', ')}`);
+  assert.equal(missingNote(buildZip([])), `step 1: required entries missing: ${REQUIRED.join(', ')}`);
 });
 
 test('step 1: a file that is not a ZIP archive, and an archive that is cut short, are rejected', { ...LIMIT }, () => {
   const whole = stored(entriesOf(signer));
   for (const bytes of [Buffer.alloc(0), Buffer.from('not an archive\n'), Buffer.from(RESPONSE), crypto.randomBytes(4096)]) {
-    rejectsAt(verdictOn(bytes), 1, /^step 1: not a ZIP archive: no end of central directory record$/);
+    rejectsAt(verdictOn(bytes), 1, STRUCTURE, /^step 1: not a ZIP archive: no end of central directory record$/);
   }
   for (const cut of [whole.length - 1, whole.length - 22, Math.floor(whole.length / 2), 40]) {
-    rejectsAt(verdictOn(whole.subarray(0, cut)), 1, /^step 1: a damaged or truncated archive: it starts as a ZIP archive and has no end of central directory record$/);
+    rejectsAt(verdictOn(whole.subarray(0, cut)), 1, STRUCTURE, /^step 1: a damaged or truncated archive: it starts as a ZIP archive and has no end of central directory record$/);
   }
   // Bytes after the end record, and a byte taken out of the middle.
-  rejectsAt(verdictOn(Buffer.concat([whole, Buffer.from('x')])), 1, /no end of central directory record$/);
+  rejectsAt(verdictOn(Buffer.concat([whole, Buffer.from('x')])), 1, STRUCTURE, /no end of central directory record$/);
   const shifted = Buffer.concat([whole.subarray(0, 100), whole.subarray(101)]);
-  rejectsAt(verdictOn(shifted), 1, /^step 1: a damaged archive: the central directory does not end where the end of central directory record begins$/);
+  rejectsAt(verdictOn(shifted), 1, STRUCTURE, /^step 1: a damaged archive: the central directory does not end where the end of central directory record begins$/);
 });
 
 test('step 1: a damaged archive is rejected with a note that says which: a CRC-32 or a size that does not match, another method, a duplicate name, a ZIP64 record, an encrypted entry, a local header that disagrees, entries that overlap', { ...LIMIT }, () => {
@@ -203,41 +215,41 @@ test('step 1: a damaged archive is rejected with a note that says which: a CRC-3
   const built = (over, options) => verdictOn(buildZip(itemsOf(entries, over), options));
   passes(built({}));
 
-  rejectsAt(built({ 'hash.sha256': { crc: 0x12345678 } }), 1, /^step 1: a CRC-32 that does not match: entry hash\.sha256$/);
+  rejectsAt(built({ 'hash.sha256': { crc: 0x12345678 } }), 1, STRUCTURE, /^step 1: a CRC-32 that does not match: entry hash\.sha256$/);
   // One byte of a stored entry changed after the archive was made.
   const whole = buildZip(itemsOf(entries));
   const at = whole.indexOf(Buffer.from(RESPONSE));
   assert.ok(at > 0);
   const flipped = Buffer.from(whole);
   flipped[at + 5] ^= 0x01;
-  rejectsAt(verdictOn(flipped), 1, /^step 1: a CRC-32 that does not match: entry response\.txt$/);
+  rejectsAt(verdictOn(flipped), 1, STRUCTURE, /^step 1: a CRC-32 that does not match: entry response\.txt$/);
 
-  rejectsAt(built({ 'metadata.json': { size: entries.get('metadata.json').length + 1 } }), 1, /^step 1: a size that does not match: entry metadata\.json is \d+ bytes, and the central directory says \d+$/);
-  rejectsAt(built({ 'metadata.json': { method: 8, size: 3 } }), 1, /^step 1: a damaged archive: entry metadata\.json does not inflate to the size the central directory gives$/);
-  rejectsAt(built({ 'metadata.json': { method: 8, packed: Buffer.from('not a deflate stream') } }), 1, /does not inflate/);
-  rejectsAt(built({ 'canonical.bin': { packedSize: 1 << 20 } }), 1, /^step 1: a damaged or truncated archive: the data of entry canonical\.bin runs past the central directory$/);
+  rejectsAt(built({ 'metadata.json': { size: entries.get('metadata.json').length + 1 } }), 1, STRUCTURE, /^step 1: a size that does not match: entry metadata\.json is \d+ bytes, and the central directory says \d+$/);
+  rejectsAt(built({ 'metadata.json': { method: 8, size: 3 } }), 1, STRUCTURE, /^step 1: a damaged archive: entry metadata\.json does not inflate to the size the central directory gives$/);
+  rejectsAt(built({ 'metadata.json': { method: 8, packed: Buffer.from('not a deflate stream') } }), 1, STRUCTURE, /does not inflate/);
+  rejectsAt(built({ 'canonical.bin': { packedSize: 1 << 20 } }), 1, STRUCTURE, /^step 1: a damaged or truncated archive: the data of entry canonical\.bin runs past the central directory$/);
 
   for (const method of [1, 9, 12, 14, 93, 99]) {
-    rejectsAt(built({ 'timestamp.tsr': { method, packed: entries.get('timestamp.tsr') } }), 1, new RegExp(`^step 1: entry timestamp\\.tsr uses compression method ${method}; this verifier reads method 0 \\(stored\\) and method 8 \\(deflate\\)$`));
+    rejectsAt(built({ 'timestamp.tsr': { method, packed: entries.get('timestamp.tsr') } }), 1, STRUCTURE, new RegExp(`^step 1: entry timestamp\\.tsr uses compression method ${method}; this verifier reads method 0 \\(stored\\) and method 8 \\(deflate\\)$`));
   }
 
   const twice = [...itemsOf(entries), { name: 'response.txt', data: 'a second entry of the same name\n' }];
-  rejectsAt(verdictOn(buildZip(twice)), 1, /^step 1: a duplicate entry name: response\.txt$/);
+  rejectsAt(verdictOn(buildZip(twice)), 1, STRUCTURE, /^step 1: a duplicate entry name: response\.txt$/);
 
-  rejectsAt(built({}, { patchEnd: (end) => { end.writeUInt16LE(0xffff, 8); end.writeUInt16LE(0xffff, 10); } }), 1, /^step 1: a ZIP64 record: the end of central directory record defers to one$/);
-  rejectsAt(built({}, { patchEnd: (end) => end.writeUInt32LE(0xffffffff, 16) }), 1, /^step 1: a ZIP64 record: /);
+  rejectsAt(built({}, { patchEnd: (end) => { end.writeUInt16LE(0xffff, 8); end.writeUInt16LE(0xffff, 10); } }), 1, STRUCTURE, /^step 1: a ZIP64 record: the end of central directory record defers to one$/);
+  rejectsAt(built({}, { patchEnd: (end) => end.writeUInt32LE(0xffffffff, 16) }), 1, STRUCTURE, /^step 1: a ZIP64 record: /);
   const zip64Block = Buffer.from([0x01, 0x00, 0x08, 0x00, 0, 0, 0, 0, 0, 0, 0, 0]);
-  rejectsAt(built({ 'signature.sig': { extra: zip64Block } }), 1, /^step 1: a ZIP64 record: entry signature\.sig defers to one$/);
-  rejectsAt(built({}, { patchEnd: (end) => end.writeUInt16LE(1, 4) }), 1, /^step 1: an archive split over more than one disk$/);
-  rejectsAt(built({}, { patchEnd: (end) => end.writeUInt16LE(3, 10) }), 1, /^step 1: an archive split over more than one disk$/);
+  rejectsAt(built({ 'signature.sig': { extra: zip64Block } }), 1, STRUCTURE, /^step 1: a ZIP64 record: entry signature\.sig defers to one$/);
+  rejectsAt(built({}, { patchEnd: (end) => end.writeUInt16LE(1, 4) }), 1, STRUCTURE, /^step 1: an archive split over more than one disk$/);
+  rejectsAt(built({}, { patchEnd: (end) => end.writeUInt16LE(3, 10) }), 1, STRUCTURE, /^step 1: an archive split over more than one disk$/);
 
-  rejectsAt(built({ 'public_key.pem': { flags: 0x0001 } }), 1, /^step 1: entry public_key\.pem is encrypted$/);
+  rejectsAt(built({ 'public_key.pem': { flags: 0x0001 } }), 1, STRUCTURE, /^step 1: entry public_key\.pem is encrypted$/);
 
-  rejectsAt(built({ 'response.txt': { localName: 'response.bin' } }), 1, /^step 1: a damaged archive: the local header of entry response\.txt carries another name$/);
-  rejectsAt(built({ 'response.txt': { localMethod: 8 } }), 1, /^step 1: a damaged archive: the local header of entry response\.txt states another compression method$/);
-  rejectsAt(built({ 'response.txt': { localCrc: 1 } }), 1, /^step 1: a size or CRC-32 that does not match: the local header of entry response\.txt differs from the central directory$/);
-  rejectsAt(built({ 'response.txt': { localSize: 1 } }), 1, /^step 1: a size or CRC-32 that does not match: /);
-  rejectsAt(built({ 'canonical.bin': { offset: 3 } }), 1, /^step 1: a damaged archive: entry canonical\.bin has no local header at the offset the central directory gives$/);
+  rejectsAt(built({ 'response.txt': { localName: 'response.bin' } }), 1, STRUCTURE, /^step 1: a damaged archive: the local header of entry response\.txt carries another name$/);
+  rejectsAt(built({ 'response.txt': { localMethod: 8 } }), 1, STRUCTURE, /^step 1: a damaged archive: the local header of entry response\.txt states another compression method$/);
+  rejectsAt(built({ 'response.txt': { localCrc: 1 } }), 1, STRUCTURE, /^step 1: a size or CRC-32 that does not match: the local header of entry response\.txt differs from the central directory$/);
+  rejectsAt(built({ 'response.txt': { localSize: 1 } }), 1, STRUCTURE, /^step 1: a size or CRC-32 that does not match: /);
+  rejectsAt(built({ 'canonical.bin': { offset: 3 } }), 1, STRUCTURE, /^step 1: a damaged archive: entry canonical\.bin has no local header at the offset the central directory gives$/);
 
   // Two names of the central directory whose bytes are the same bytes of
   // the file: the second entry lies inside the data of the one before it.
@@ -249,7 +261,7 @@ test('step 1: a damaged archive is rejected with a note that says which: a CRC-3
   const holderDataAt = outerBytes.indexOf(innerLocal);
   assert.ok(holderDataAt > 0);
   const overlapping = buildZip([...outer, holder, { name: 'timestamp.tsr', data: entries.get('timestamp.tsr'), offset: holderDataAt, noLocal: true }]);
-  rejectsAt(verdictOn(overlapping), 1, /^step 1: a damaged archive: entry holder\.bin and entry timestamp\.tsr overlap$/);
+  rejectsAt(verdictOn(overlapping), 1, STRUCTURE, /^step 1: a damaged archive: entry holder\.bin and entry timestamp\.tsr overlap$/);
 });
 
 test('step 1: an entry name that holds /, \\ or NUL is rejected, the name of a required entry and of an entry the format does not name alike', { ...LIMIT }, () => {
@@ -264,14 +276,14 @@ test('step 1: an entry name that holds /, \\ or NUL is rejected, the name of a r
   ];
   for (const [name, asShown] of cases) {
     const ran = verdictOn(buildZip([...itemsOf(entries), { name, data: 'an entry the format does not name\n' }]));
-    rejectsAt(ran, 1, /^step 1: /);
+    rejectsAt(ran, 1, STRUCTURE, /^step 1: /);
     assert.equal(ran.answer.notes[0], `step 1: an entry name that holds /, \\ or NUL: ${asShown}`, JSON.stringify(name));
   }
   // A required entry under a directory, in the place of the entry at the
   // root, and one whose name ends in NUL.
   for (const [from, to] of [['timestamp.tsr', 'dir/timestamp.tsr'], ['response.txt', 'response.txt\u0000'], ['metadata.json', '.\\metadata.json']]) {
     const renamed = itemsOf(entries).map((item) => (item.name === from ? { ...item, name: to } : item));
-    rejectsAt(verdictOn(buildZip(renamed)), 1, /^step 1: an entry name that holds \/, \\ or NUL: /);
+    rejectsAt(verdictOn(buildZip(renamed)), 1, STRUCTURE, /^step 1: an entry name that holds \/, \\ or NUL: /);
   }
   // The name rule looks at every entry: a name the format does not list,
   // without those characters, is ignored.
@@ -284,7 +296,7 @@ test('step 1: the safety limits of the format, 32 entries, 16 MiB for one entry 
 
   // The seven required entries and 25 more make 32 entries; one more is 33.
   passes(verdictOn(buildZip([...itemsOf(entries), ...extras(25)])));
-  rejectsAt(verdictOn(buildZip([...itemsOf(entries), ...extras(26)])), 1, /^step 1: the archive holds 33 entries, more than the 32 the format allows$/);
+  rejectsAt(verdictOn(buildZip([...itemsOf(entries), ...extras(26)])), 1, STRUCTURE, /^step 1: the archive holds 33 entries, more than the 32 the format allows$/);
 
   // One entry that expands to 16 MiB passes. Zero bytes, deflated, keep the
   // archive small; the verifier inflates them and checks their CRC-32.
@@ -296,13 +308,13 @@ test('step 1: the safety limits of the format, 32 entries, 16 MiB for one entry 
   // a few bytes of data under a header that states a larger size.
   const small = { data: 'a few bytes\n' };
   const tooLarge = (name) => new RegExp(`^step 1: entry ${name.replace('.', '\\.')} expands to 16777217 bytes, more than the 16 MiB \\(16777216 bytes\\) the format allows for one entry$`);
-  rejectsAt(verdictOn(buildZip([...itemsOf(entries), { name: 'large.bin', ...small, size: 16 * MIB + 1 }])), 1, tooLarge('large.bin'));
-  rejectsAt(verdictOn(buildZip([...itemsOf(entries), { name: 'large.bin', ...small, method: 8, size: 16 * MIB + 1 }])), 1, tooLarge('large.bin'));
+  rejectsAt(verdictOn(buildZip([...itemsOf(entries), { name: 'large.bin', ...small, size: 16 * MIB + 1 }])), 1, STRUCTURE, tooLarge('large.bin'));
+  rejectsAt(verdictOn(buildZip([...itemsOf(entries), { name: 'large.bin', ...small, method: 8, size: 16 * MIB + 1 }])), 1, STRUCTURE, tooLarge('large.bin'));
   const largeStamp = itemsOf(entries).map((item) => (item.name === 'timestamp.tsr' ? { ...item, size: 16 * MIB + 1 } : item));
-  rejectsAt(verdictOn(buildZip(largeStamp)), 1, tooLarge('timestamp.tsr'));
+  rejectsAt(verdictOn(buildZip(largeStamp)), 1, STRUCTURE, tooLarge('timestamp.tsr'));
   // An entry stated as stored in more than 16 MiB is rejected too, though
   // it states that it expands to less.
-  rejectsAt(verdictOn(buildZip([...itemsOf(entries), { name: 'packed.bin', ...small, method: 8, packedSize: 16 * MIB + 1 }])), 1, /^step 1: entry packed\.bin is stored in 16777217 bytes, more than the 16 MiB \(16777216 bytes\) the format allows for one entry$/);
+  rejectsAt(verdictOn(buildZip([...itemsOf(entries), { name: 'packed.bin', ...small, method: 8, packedSize: 16 * MIB + 1 }])), 1, STRUCTURE, /^step 1: entry packed\.bin is stored in 16777217 bytes, more than the 16 MiB \(16777216 bytes\) the format allows for one entry$/);
 
   // All the entries together expand to 32 MiB: the package passes; to one
   // byte more, it is rejected, though no one entry is past its limit. The
@@ -312,20 +324,20 @@ test('step 1: the safety limits of the format, 32 entries, 16 MiB for one entry 
   const half = Math.floor(rest / 2);
   assert.ok(rest - half + 1 <= 16 * MIB);
   passes(verdictOn(buildZip([...itemsOf(entries), { name: 'a.bin', ...zeros(half) }, { name: 'b.bin', ...zeros(rest - half) }])));
-  rejectsAt(verdictOn(buildZip([...itemsOf(entries), { name: 'a.bin', ...zeros(half) }, { name: 'b.bin', ...small, size: rest - half + 1 }])), 1, /^step 1: the entries expand to more than the 32 MiB \(33554432 bytes\) the format allows in all, at entry b\.bin$/);
+  rejectsAt(verdictOn(buildZip([...itemsOf(entries), { name: 'a.bin', ...zeros(half) }, { name: 'b.bin', ...small, size: rest - half + 1 }])), 1, STRUCTURE, /^step 1: the entries expand to more than the 32 MiB \(33554432 bytes\) the format allows in all, at entry b\.bin$/);
 });
 
 test('step 1: an archive of 64 MiB is read, and an archive of more than 64 MiB is rejected at step 1 by the format\'s limit, without being read', { ...LIMIT }, () => {
   // 64 MiB of zero bytes: read, named by its hash, and not a ZIP archive.
   const atLimit = zerosOf(64 * MIB);
   const read = runVerifier([atLimit, '--pin', signer.pinFile]);
-  assert.deepEqual(read.answer, { file: atLimit, sha256: sha256(fs.readFileSync(atLimit)), verdict: 'reject', firstFailingStep: 1, notes: ['step 1: not a ZIP archive: no end of central directory record', NOT_RUN] });
+  assert.deepEqual(read.answer, { file: atLimit, sha256: sha256(fs.readFileSync(atLimit)), verdict: 'reject', firstFailingStep: 1, rejectionLayer: STRUCTURE, notes: ['step 1: not a ZIP archive: no end of central directory record', NOT_RUN] });
   assert.deepEqual({ status: read.status, stderr: read.stderr }, { status: 1, stderr: '' });
 
   // One byte more.
   const over = zerosOf(64 * MIB + 1);
   const ran = runVerifier([over, '--pin', signer.pinFile]);
-  assert.deepEqual(ran.answer, { file: over, sha256: null, verdict: 'reject', firstFailingStep: 1, notes: ['step 1: the archive is 67108865 bytes, more than the 64 MiB (67108864 bytes) the format allows; it was not read', NOT_RUN] });
+  assert.deepEqual(ran.answer, { file: over, sha256: null, verdict: 'reject', firstFailingStep: 1, rejectionLayer: STRUCTURE, notes: ['step 1: the archive is 67108865 bytes, more than the 64 MiB (67108864 bytes) the format allows; it was not read', NOT_RUN] });
   assert.deepEqual({ status: ran.status, stderr: ran.stderr }, { status: 1, stderr: '' });
 });
 
@@ -379,7 +391,7 @@ test('step 2: metadata.json that is not one RFC 8259 JSON object is rejected as 
   ];
   for (const [text, pattern] of cases) {
     const entries = withEntry(entriesOf(signer), 'metadata.json', text);
-    rejectsAt(verdictOn(stored(entries)), 2, pattern);
+    rejectsAt(verdictOn(stored(entries)), 2, STRUCTURE, pattern);
   }
 });
 
@@ -397,7 +409,7 @@ test('step 2: a member name repeated within one object is rejected as METADATA_I
   ];
   for (const [metadataText, asShown] of cases) {
     const ran = verdictOn(stored(entriesOf(signer, { metadataText, canonicalMetadata: metadataText })));
-    rejectsAt(ran, 2, /^step 2: /);
+    rejectsAt(ran, 2, STRUCTURE, /^step 2: /);
     assert.equal(ran.answer.notes[0], `step 2: metadata.json repeats the member name ${asShown} within one object (METADATA_INVALID_JSON)`, metadataText);
   }
   // Names that differ in case or in the form of a character are two names,
@@ -424,7 +436,7 @@ test('step 2: nesting of 64 objects and arrays passes, and of 65 is rejected as 
   passes(verdictOn(stored(entriesOf(signer, { metadataText: deep, canonicalMetadata: deep }))));
   const nests = /^step 2: metadata\.json nests more than 64 objects and arrays \(METADATA_INVALID_JSON\)$/;
   for (const text of [nested(65), nested(66), nested(5000), `{"a":${'['.repeat(100000)}${']'.repeat(100000)}}`, `{"a":${'['.repeat(100000)}`]) {
-    rejectsAt(verdictOn(stored(entriesOf(signer, { metadataText: text, canonicalMetadata: text }))), 2, nests);
+    rejectsAt(verdictOn(stored(entriesOf(signer, { metadataText: text, canonicalMetadata: text }))), 2, STRUCTURE, nests);
   }
   // The four whitespace characters of RFC 8259 around every token.
   passes(verdictOn(stored(entriesOf(signer, { metadataText: ' \t\r\n{ \t\r\n"a" \t\r\n: \t\r\n[ \t\r\n1 \t\r\n, \t\r\n{ } \t\r\n] \t\r\n} \t\r\n', canonicalMetadata: '{"a":[1,{}]}' }))));
@@ -460,21 +472,21 @@ test('step 3: a changed canonical.bin, a changed response.txt and changed metada
   // canonical.bin changed, the other entries as they were.
   const changed = Buffer.from(canonical);
   changed[changed.length - 3] ^= 0x01;
-  rejectsAt(verdictOn(stored(withEntry(entries, 'canonical.bin', changed))), 3, note);
+  rejectsAt(verdictOn(stored(withEntry(entries, 'canonical.bin', changed))), 3, INTEGRITY, note);
   // The same change with a hash and a signature made over the changed bytes.
-  rejectsAt(verdictOn(stored(entriesOf(signer, { canonical: changed }))), 3, note);
+  rejectsAt(verdictOn(stored(entriesOf(signer, { canonical: changed }))), 3, INTEGRITY, note);
   // One byte of response.txt changed, as in the tampered copy of a run.
   const response = Buffer.from(RESPONSE);
   response[2] ^= 0x01;
-  rejectsAt(verdictOn(stored(withEntry(entries, 'response.txt', response))), 3, note);
+  rejectsAt(verdictOn(stored(withEntry(entries, 'response.txt', response))), 3, INTEGRITY, note);
   // One value of the metadata changed.
-  rejectsAt(verdictOn(stored(withEntry(entries, 'metadata.json', '{"decision":"blocked","profile":"test-profile/1","seq":5,"step":"pay"}'))), 3, note);
+  rejectsAt(verdictOn(stored(withEntry(entries, 'metadata.json', '{"decision":"blocked","profile":"test-profile/1","seq":5,"step":"pay"}'))), 3, INTEGRITY, note);
   // canonical.bin that is the metadata text as written, not its canonical form.
   const asWritten = Buffer.concat([Buffer.from(RESPONSE), Buffer.from('\n'), entries.get('metadata.json')]);
-  rejectsAt(verdictOn(stored(entriesOf(signer, { canonical: asWritten }))), 3, note);
+  rejectsAt(verdictOn(stored(entriesOf(signer, { canonical: asWritten }))), 3, INTEGRITY, note);
   // CR LF in the place of LF, no separator, and a line end after the form.
   for (const joined of [`${RESPONSE}\r\n${METADATA_CANONICAL}`, `${RESPONSE}${METADATA_CANONICAL}`, `${RESPONSE}\n${METADATA_CANONICAL}\n`]) {
-    rejectsAt(verdictOn(stored(entriesOf(signer, { canonical: Buffer.from(joined) }))), 3, note);
+    rejectsAt(verdictOn(stored(entriesOf(signer, { canonical: Buffer.from(joined) }))), 3, INTEGRITY, note);
   }
 });
 
@@ -493,7 +505,7 @@ test('step 3: the early response form (response.txt alone) passes with its note,
   // then the note of the step that failed.
   const signedByAnother = withEntry(early, 'signature.sig', other.sign(Buffer.from(RESPONSE)).toString('base64'));
   const failed = verdictOn(stored(signedByAnother));
-  rejectsAt(failed, 6, /does not verify/);
+  rejectsAt(failed, 6, INTEGRITY, /does not verify/);
   assert.deepEqual(failed.answer.notes, [EARLY_FORM, 'step 6: signature.sig does not verify over canonical.bin as RSASSA-PKCS1-v1_5 with SHA-256', NOT_RUN]);
 });
 
@@ -521,8 +533,8 @@ test('step 3: metadata outside the profile\'s domain is rejected as METADATA_NOT
   ];
   for (const [metadataText, pattern] of cases) {
     // Whatever canonical.bin holds, the profile form or the early form.
-    rejectsAt(verdictOn(stored(entriesOf(signer, { metadataText, canonicalMetadata: metadataText }))), 3, pattern);
-    rejectsAt(verdictOn(stored(entriesOf(signer, { metadataText, canonical: Buffer.from(RESPONSE) }))), 3, pattern);
+    rejectsAt(verdictOn(stored(entriesOf(signer, { metadataText, canonicalMetadata: metadataText }))), 3, STRUCTURE, pattern);
+    rejectsAt(verdictOn(stored(entriesOf(signer, { metadataText, canonical: Buffer.from(RESPONSE) }))), 3, STRUCTURE, pattern);
   }
   // The largest safe integer on each side is inside the range; so is a
   // number whose double is whole inside it (2^52 + 0.5 is 2^52 as a
@@ -544,11 +556,11 @@ test('step 4: hash.sha256 must be the SHA-256 of canonical.bin; whitespace aroun
   }
   const differs = /^step 4: SHA-256\(canonical\.bin\) differs from hash\.sha256$/;
   const changed = `${hex[0] === '0' ? '1' : '0'}${hex.slice(1)}`;
-  rejectsAt(verdictOn(stored(withEntry(entries, 'hash.sha256', changed))), 4, differs);
-  rejectsAt(verdictOn(stored(withEntry(entries, 'hash.sha256', sha256(entries.get('response.txt'))))), 4, differs);
+  rejectsAt(verdictOn(stored(withEntry(entries, 'hash.sha256', changed))), 4, INTEGRITY, differs);
+  rejectsAt(verdictOn(stored(withEntry(entries, 'hash.sha256', sha256(entries.get('response.txt'))))), 4, INTEGRITY, differs);
   const notHex = /^step 4: hash\.sha256 is not 64 hexadecimal characters$/;
   for (const text of ['', hex.slice(0, 63), `${hex}0`, `${hex.slice(0, 32)} ${hex.slice(32)}`, `sha256:${hex}`, `${hex.slice(0, 63)}g`, `${hex}  response.txt`]) {
-    rejectsAt(verdictOn(stored(withEntry(entries, 'hash.sha256', text))), 4, notHex);
+    rejectsAt(verdictOn(stored(withEntry(entries, 'hash.sha256', text))), 4, STRUCTURE, notHex);
   }
 });
 
@@ -581,13 +593,13 @@ test('step 4: the bytes CONTRACT.md declares around hash.sha256 are removed at b
       passes(run(at(byte, hex, where)));
       passes(run(at(byte, upper, where)));
     }
-    rejectsAt(run(at(byte, hex, 'inside')), 4, notHex);
+    rejectsAt(run(at(byte, hex, 'inside')), 4, STRUCTURE, notHex);
   }
   passes(run(upper));
   const undeclared = [[0x00], [0xa0], [0x85], [0xef, 0xbb, 0xbf]].map((b) => Buffer.from(b));
   for (const bytes of undeclared) {
-    rejectsAt(run(Buffer.concat([bytes, hex])), 4, notHex);
-    rejectsAt(run(Buffer.concat([hex, bytes])), 4, notHex);
+    rejectsAt(run(Buffer.concat([bytes, hex])), 4, STRUCTURE, notHex);
+    rejectsAt(run(Buffer.concat([hex, bytes])), 4, STRUCTURE, notHex);
   }
 });
 
@@ -595,7 +607,7 @@ test('step 5: the DER SubjectPublicKeyInfo in public_key.pem must equal the DER 
   const bytes = stored(entriesOf(signer));
   passes(verdictOn(bytes, signer.pinFile));
   const differs = /^step 5: the DER SubjectPublicKeyInfo in public_key\.pem differs from the DER in the pin, the trusted signer key the caller supplied$/;
-  rejectsAt(verdictOn(bytes, other.pinFile), 5, differs);
+  rejectsAt(verdictOn(bytes, other.pinFile), 5, SIGNER, differs);
 
   // The same key in other PEM text: whitespace around the block, and lines
   // of any length, with LF, CR LF or CR, inside it.
@@ -621,14 +633,14 @@ test('step 5: the DER SubjectPublicKeyInfo in public_key.pem must equal the DER 
 
   // A package that carries its own key and a signature made with it is
   // consistent in itself, and is still not the pinned signer's.
-  rejectsAt(verdictOn(stored(entriesOf(other)), signer.pinFile), 5, differs);
-  rejectsAt(verdictOn(stored(entriesOf(other)), pinOf(layouts[1])), 5, differs);
+  rejectsAt(verdictOn(stored(entriesOf(other)), signer.pinFile), 5, SIGNER, differs);
+  rejectsAt(verdictOn(stored(entriesOf(other)), pinOf(layouts[1])), 5, SIGNER, differs);
   passes(verdictOn(stored(entriesOf(other)), other.pinFile));
   // A pin that is one block of other DER: the key cut short, the key with
   // a byte after it.
   const der = crypto.createPublicKey(signer.publicPem).export({ type: 'spki', format: 'der' });
-  rejectsAt(verdictOn(bytes, pinOf(pemOf(der.subarray(0, der.length - 3)))), 5, differs);
-  rejectsAt(verdictOn(bytes, pinOf(pemOf(Buffer.concat([der, Buffer.from([0])])))), 5, differs);
+  rejectsAt(verdictOn(bytes, pinOf(pemOf(der.subarray(0, der.length - 3)))), 5, SIGNER, differs);
+  rejectsAt(verdictOn(bytes, pinOf(pemOf(Buffer.concat([der, Buffer.from([0])])))), 5, SIGNER, differs);
 });
 
 test('step 5: a pin that is not one PEM block labelled PUBLIC KEY matches no key: the package is rejected at step 5, and the command line does not stop on it', { ...LIMIT }, () => {
@@ -659,7 +671,7 @@ test('step 5: a pin that is not one PEM block labelled PUBLIC KEY matches no key
   ];
   for (const text of pins) {
     const pin = pinOf(text);
-    rejectsAt(verdictOn(bytes, pin), 5, noBlock);
+    rejectsAt(verdictOn(bytes, pin), 5, SIGNER, noBlock);
   }
 });
 
@@ -688,22 +700,22 @@ test('step 6: signature.sig must be base64 of an RSASSA-PKCS1-v1_5 SHA-256 signa
 
   // A signature over other bytes, a signature of another key, one changed
   // byte, an empty entry.
-  rejectsAt(verdictOn(stored(withEntry(entries, 'signature.sig', signer.sign(Buffer.from(RESPONSE)).toString('base64')))), 6, fails);
-  rejectsAt(verdictOn(stored(withEntry(entries, 'signature.sig', other.sign(canonical).toString('base64')))), 6, fails);
+  rejectsAt(verdictOn(stored(withEntry(entries, 'signature.sig', signer.sign(Buffer.from(RESPONSE)).toString('base64')))), 6, INTEGRITY, fails);
+  rejectsAt(verdictOn(stored(withEntry(entries, 'signature.sig', other.sign(canonical).toString('base64')))), 6, INTEGRITY, fails);
   const raw = Buffer.from(base64, 'base64');
   raw[10] ^= 0x01;
-  rejectsAt(verdictOn(stored(withEntry(entries, 'signature.sig', raw.toString('base64')))), 6, fails);
-  rejectsAt(verdictOn(stored(withEntry(entries, 'signature.sig', ''))), 6, fails);
+  rejectsAt(verdictOn(stored(withEntry(entries, 'signature.sig', raw.toString('base64')))), 6, INTEGRITY, fails);
+  rejectsAt(verdictOn(stored(withEntry(entries, 'signature.sig', ''))), 6, INTEGRITY, fails);
   // The signature written as hex: its characters are base64 characters, so
   // it decodes, to other bytes.
-  rejectsAt(verdictOn(stored(withEntry(entries, 'signature.sig', Buffer.from(base64, 'base64').toString('hex')))), 6, fails);
+  rejectsAt(verdictOn(stored(withEntry(entries, 'signature.sig', Buffer.from(base64, 'base64').toString('hex')))), 6, INTEGRITY, fails);
   // A PSS signature of the same key over the same bytes is not this scheme.
   const pss = crypto.sign('sha256', canonical, { key: signer.privateKey, padding: crypto.constants.RSA_PKCS1_PSS_PADDING });
-  rejectsAt(verdictOn(stored(withEntry(entries, 'signature.sig', pss.toString('base64')))), 6, fails);
+  rejectsAt(verdictOn(stored(withEntry(entries, 'signature.sig', pss.toString('base64')))), 6, INTEGRITY, fails);
   // The same number in one octet more (RFC 8017 section 8.2.2 asks for k
   // octets), and a zero octet after it.
-  rejectsAt(verdictOn(stored(withEntry(entries, 'signature.sig', Buffer.concat([Buffer.from([0]), Buffer.from(base64, 'base64')]).toString('base64')))), 6, fails);
-  rejectsAt(verdictOn(stored(withEntry(entries, 'signature.sig', Buffer.concat([Buffer.from(base64, 'base64'), Buffer.from([0])]).toString('base64')))), 6, fails);
+  rejectsAt(verdictOn(stored(withEntry(entries, 'signature.sig', Buffer.concat([Buffer.from([0]), Buffer.from(base64, 'base64')]).toString('base64')))), 6, INTEGRITY, fails);
+  rejectsAt(verdictOn(stored(withEntry(entries, 'signature.sig', Buffer.concat([Buffer.from(base64, 'base64'), Buffer.from([0])]).toString('base64')))), 6, INTEGRITY, fails);
 
   // What is not padded base64 in the standard alphabet once the six bytes
   // are out: other characters, other whitespace, no padding, padding in
@@ -731,8 +743,8 @@ test('step 6: signature.sig must be base64 of an RSASSA-PKCS1-v1_5 SHA-256 signa
     padBits,
     `${padBits}\n`,
   ];
-  for (const text of rejected) rejectsAt(verdictOn(stored(withEntry(entries, 'signature.sig', text))), 6, notBase64);
-  rejectsAt(verdictOn(stored(withEntry(entries, 'signature.sig', Buffer.from(base64, 'base64')))), 6, notBase64);
+  for (const text of rejected) rejectsAt(verdictOn(stored(withEntry(entries, 'signature.sig', text))), 6, STRUCTURE, notBase64);
+  rejectsAt(verdictOn(stored(withEntry(entries, 'signature.sig', Buffer.from(base64, 'base64')))), 6, STRUCTURE, notBase64);
 
   // The block RFC 8017 section 9.2 gives, with NULL parameters, is the
   // signature node:crypto makes, and it passes. The legacy block, whose
@@ -744,7 +756,7 @@ test('step 6: signature.sig must be base64 of an RSASSA-PKCS1-v1_5 SHA-256 signa
   passes(verdictOn(stored(withEntry(entries, 'signature.sig', standard.toString('base64')))));
   const legacy = block('302f300b06096086480165030402010420');
   assert.equal(legacy.length, standard.length);
-  rejectsAt(verdictOn(stored(withEntry(entries, 'signature.sig', legacy.toString('base64')))), 6, fails);
+  rejectsAt(verdictOn(stored(withEntry(entries, 'signature.sig', legacy.toString('base64')))), 6, INTEGRITY, fails);
 });
 
 test('step 5: public_key.pem must be one PEM block labelled PUBLIC KEY whose body is the DER SubjectPublicKeyInfo of an RSA key and the encoding of that key, or the package is rejected as RSA_VERIFY_ERROR, also when the pin holds the same text', { ...LIMIT }, () => {
@@ -796,10 +808,10 @@ test('step 5: public_key.pem must be one PEM block labelled PUBLIC KEY whose bod
   for (const [text, pattern] of cases) {
     // The pin holds the same text, so under a rule that compares text the
     // pin would match; step 5 reads the key before it looks at the pin.
-    rejectsAt(verdictOn(stored(withEntry(entries, 'public_key.pem', text)), pinOf(text)), 5, pattern);
+    rejectsAt(verdictOn(stored(withEntry(entries, 'public_key.pem', text)), pinOf(text)), 5, STRUCTURE, pattern);
   }
   // The same rejection with the pin node:crypto wrote.
-  rejectsAt(verdictOn(stored(withEntry(entries, 'public_key.pem', pemOf(withoutNull)))), 5, notItsEncoding);
+  rejectsAt(verdictOn(stored(withEntry(entries, 'public_key.pem', pemOf(withoutNull)))), 5, STRUCTURE, notItsEncoding);
 });
 
 test('step 5: base64 in public_key.pem whose pad bits are not zero is not the block the entry table gives (RSA_VERIFY_ERROR); the same key with zero pad bits passes', { ...LIMIT }, () => {
@@ -815,9 +827,9 @@ test('step 5: base64 in public_key.pem whose pad bits are not zero is not the bl
   const padBits = `${body.slice(0, at)}${ALPHABET[ALPHABET.indexOf(body[at]) | 1]}=`;
   assert.ok(Buffer.from(padBits, 'base64').equals(Buffer.from(body, 'base64')), 'the pad bits change no byte');
   const text = `${BEGIN}\n${laidOut(padBits, 64, '\n')}\n${END}\n`;
-  rejectsAt(verdictOn(stored(withEntry(entries, 'public_key.pem', text)), pinOf(text)), 5, /^step 5: public_key\.pem is not one PEM block labelled PUBLIC KEY as the format's entry table gives it \(RSA_VERIFY_ERROR\)$/);
+  rejectsAt(verdictOn(stored(withEntry(entries, 'public_key.pem', text)), pinOf(text)), 5, STRUCTURE, /^step 5: public_key\.pem is not one PEM block labelled PUBLIC KEY as the format's entry table gives it \(RSA_VERIFY_ERROR\)$/);
   // As the pin, the same text matches no key.
-  rejectsAt(verdictOn(stored(entries), pinOf(text)), 5, /^step 5: the pin, the trusted signer key the caller supplied, is not one PEM block labelled PUBLIC KEY, so it matches no key$/);
+  rejectsAt(verdictOn(stored(entries), pinOf(text)), 5, SIGNER, /^step 5: the pin, the trusted signer key the caller supplied, is not one PEM block labelled PUBLIC KEY, so it matches no key$/);
 });
 
 test('step 6: the signature is verified with the key step 5 read, in whatever layout public_key.pem holds it', { ...LIMIT }, () => {
@@ -827,7 +839,7 @@ test('step 6: the signature is verified with the key step 5 read, in whatever la
   // A signature of another key over the same bytes does not verify with it.
   const otherSignature = other.sign(entries.get('canonical.bin')).toString('base64');
   const ran = verdictOn(stored(withEntry(entries, 'signature.sig', otherSignature)), signer.pinFile);
-  rejectsAt(ran, 6, /^step 6: signature\.sig does not verify over canonical\.bin as RSASSA-PKCS1-v1_5 with SHA-256$/);
+  rejectsAt(ran, 6, INTEGRITY, /^step 6: signature\.sig does not verify over canonical\.bin as RSASSA-PKCS1-v1_5 with SHA-256$/);
   assert.deepEqual(ran.answer.notes, ['step 6: signature.sig does not verify over canonical.bin as RSASSA-PKCS1-v1_5 with SHA-256', NOT_RUN]);
 });
 
@@ -838,7 +850,7 @@ test('the command line: exit 0 on pass-1-6, 1 on reject, 2 with no verdict line 
   for (const args of [[file, '--pin', signer.pinFile], ['--pin', signer.pinFile, file]]) {
     const ran = runVerifier(args);
     assert.deepEqual({ status: ran.status, stderr: ran.stderr }, { status: 0, stderr: '' });
-    assert.deepEqual(ran.answer, { file, sha256: sha256(fs.readFileSync(file)), verdict: 'pass-1-6', firstFailingStep: null, notes: [NOT_RUN] });
+    assert.deepEqual(ran.answer, { file, sha256: sha256(fs.readFileSync(file)), verdict: 'pass-1-6', firstFailingStep: null, rejectionLayer: null, notes: [NOT_RUN] });
     assert.equal(ran.stdout, `${JSON.stringify(ran.answer)}\n`, 'one line, and nothing else on standard output');
   }
   assert.equal(runVerifier([file, '--pin', other.pinFile]).status, 1);
@@ -861,6 +873,139 @@ test('the command line: exit 0 on pass-1-6, 1 on reject, 2 with no verdict line 
     const ran = runVerifier([target, '--pin', signer.pinFile]);
     assert.equal(ran.status, 1);
     assert.equal(ran.stderr, '');
-    assert.deepEqual(ran.answer, { file: target, sha256: null, verdict: 'reject', firstFailingStep: 1, notes: [`step 1: the package cannot be read (${reason})`, NOT_RUN] });
+    assert.deepEqual(ran.answer, { file: target, sha256: null, verdict: 'reject', firstFailingStep: 1, rejectionLayer: STRUCTURE, notes: [`step 1: the package cannot be read (${reason})`, NOT_RUN] });
   }
+});
+
+test('a pass has rejectionLayer null, and the member stands after firstFailingStep', { ...LIMIT }, () => {
+  const ran = verdictOn(stored(entriesOf(signer)));
+  passes(ran);
+  assert.equal(ran.answer.rejectionLayer, null);
+  assert.deepEqual(Object.keys(ran.answer), ['file', 'sha256', 'verdict', 'firstFailingStep', 'rejectionLayer', 'notes']);
+});
+
+test('answer (a): an entry that is present and does not read in its form is record-structure, whichever step notices it; entries that read and disagree are record-integrity', { ...LIMIT }, () => {
+  const entries = entriesOf(signer);
+  // metadata.json that is not a JSON object, at step 2.
+  for (const text of ['[]', '"text"', 'not JSON', '{"a":1,"a":2}']) {
+    rejectsAt(verdictOn(stored(withEntry(entries, 'metadata.json', text))), 2, STRUCTURE, /\(METADATA_INVALID_JSON\)$/);
+  }
+  // hash.sha256 that is not 64 hexadecimal characters, at step 4.
+  for (const text of ['', 'xyz', '0'.repeat(63), 'g'.repeat(64)]) {
+    rejectsAt(verdictOn(stored(withEntry(entries, 'hash.sha256', text))), 4, STRUCTURE, /^step 4: hash\.sha256 is not 64 hexadecimal characters$/);
+  }
+  // signature.sig that is not base64, at step 6.
+  for (const text of ['!!!!', 'abc', 'ab=c']) {
+    rejectsAt(verdictOn(stored(withEntry(entries, 'signature.sig', text))), 6, STRUCTURE, /^step 6: signature\.sig is not padded base64/);
+  }
+  // Every entry reads, and two of them disagree.
+  rejectsAt(verdictOn(stored(withEntry(entries, 'hash.sha256', '0'.repeat(64)))), 4, INTEGRITY, /^step 4: SHA-256\(canonical\.bin\) differs from hash\.sha256$/);
+  rejectsAt(verdictOn(stored(withEntry(entries, 'response.txt', 'another response\n'))), 3, INTEGRITY, /^step 3: canonical\.bin is neither/);
+  rejectsAt(verdictOn(stored(withEntry(entries, 'signature.sig', other.sign(entries.get('canonical.bin')).toString('base64')))), 6, INTEGRITY, /^step 6: signature\.sig does not verify/);
+});
+
+test('answer (b): a public key that cannot be read as an RSA SubjectPublicKeyInfo is record-structure; a key that reads and is not the pinned key is signer-identity', { ...LIMIT }, () => {
+  const entries = entriesOf(signer);
+  const ec = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' }).publicKey.export({ type: 'spki', format: 'pem' });
+  const pss = crypto.generateKeyPairSync('rsa-pss', { modulusLength: 2048 }).publicKey.export({ type: 'spki', format: 'pem' });
+  const der = crypto.createPublicKey(signer.publicPem).export({ type: 'spki', format: 'der' });
+  for (const text of ['not a key\n', ec, pss, pemOf(Buffer.from('not the DER of a key')), pemOf(Buffer.concat([der, Buffer.from([0])]))]) {
+    // The pin holds the same text, so nothing but the reading of the key fails.
+    rejectsAt(verdictOn(stored(withEntry(entries, 'public_key.pem', text)), pinOf(text)), 5, STRUCTURE, /\(RSA_VERIFY_ERROR\)$/);
+  }
+  // The key reads, and the caller trusts another.
+  rejectsAt(verdictOn(stored(entries), other.pinFile), 5, SIGNER, /^step 5: the DER SubjectPublicKeyInfo in public_key\.pem differs from the DER in the pin/);
+  rejectsAt(verdictOn(stored(entriesOf(other)), signer.pinFile), 5, SIGNER, /^step 5: the DER SubjectPublicKeyInfo in public_key\.pem differs from the DER in the pin/);
+});
+
+// Runs the verifier on `bytes` with a fault put into this run of node before
+// the verifier starts: String.prototype.isWellFormed, which step 3 calls on
+// every string of the metadata, throws. Step 3 then ends on an error of the
+// verifier itself.
+function verdictWithFault(bytes) {
+  const fault = path.join(tempDir(), 'fault.mjs');
+  fs.writeFileSync(fault, 'String.prototype.isWellFormed = function isWellFormed() { throw new Error(\'a fault put here by the test\'); };\n');
+  const file = fileOf(bytes);
+  const ran = spawnSync(process.execPath, ['--import', pathToFileURL(fault).href, VERIFIER, file, '--pin', signer.pinFile], { env: {}, encoding: 'utf8', timeout: 60000 });
+  return { status: ran.status, stderr: ran.stderr, answer: JSON.parse(ran.stdout) };
+}
+
+test('answer (c): a step that ended on an error of the verifier keeps the verdict reject and its step, and its layer is null', { ...LIMIT }, () => {
+  const bytes = stored(entriesOf(signer));
+  const ran = verdictWithFault(bytes);
+  assert.deepEqual(ran, {
+    status: 1,
+    stderr: '',
+    answer: { file: ran.answer.file, sha256: sha256(bytes), verdict: 'reject', firstFailingStep: 3, rejectionLayer: null, notes: ['step 3: the step ended on an error of this verifier', NOT_RUN] },
+  });
+});
+
+// The table of CONTRACT.md section 9, one item per row: { step, failed,
+// layer, source }, with the layer null where the table says `null`. The test
+// throws when the section or its table is not there.
+function declaredLayers() {
+  const text = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'CONTRACT.md'), 'utf8');
+  const section = text.split(/\n(?=## )/).find((part) => part.startsWith('## 9. The layer of a rejection\n'));
+  assert.ok(section, 'CONTRACT.md has no section "## 9. The layer of a rejection"');
+  const rows = section.split('\n').filter((line) => line.startsWith('| ')).slice(1);
+  assert.ok(rows.length > 0, 'the section has no table');
+  return rows.map((line) => {
+    const cells = line.split(' | ').map((cell) => cell.replace(/^\| /, '').replace(/ \|$/, ''));
+    assert.equal(cells.length, 4, line);
+    const [step, failed, layer, source] = cells;
+    const value = /^`([a-z-]+)`$/.exec(layer)?.[1];
+    assert.ok(value, line);
+    return { step, failed, layer: value === 'null' ? null : value, source };
+  });
+}
+
+test('the table of CONTRACT.md section 9 is what the verifier does: one package for each row is rejected at that row\'s step, in that row\'s layer', { ...LIMIT }, () => {
+  const entries = entriesOf(signer);
+  const absent = path.join(tempDir(), 'absent.aep');
+  const zip = (bytes, pin = signer.pinFile) => runVerifier([fileOf(bytes), '--pin', pin]).answer;
+  const extras = (count) => Array.from({ length: count }, (_, n) => ({ name: `extra-${n}.txt`, data: '' }));
+  // What failed, as the table words it, and an answer of the verifier on a
+  // package where that fails. The order is the table's.
+  const cases = [
+    ['1', 'the package file cannot be read', () => runVerifier([absent, '--pin', signer.pinFile]).answer],
+    ['1', 'the archive is larger than 64 MiB, and it is not read', () => runVerifier([zerosOf(64 * MIB + 1), '--pin', signer.pinFile]).answer],
+    ['1', 'the archive does not read as a ZIP archive within the rules of step 1', () => zip(Buffer.from('not a ZIP archive'))],
+    ['1', 'an entry name is repeated', () => zip(buildZip([...itemsOf(entries), { name: 'response.txt', data: RESPONSE }]))],
+    ['1', 'a safety limit of step 1 is passed: entries, one entry, or all entries expanded', () => zip(buildZip([...itemsOf(entries), ...extras(26)]))],
+    ['1', 'a required entry is missing', () => zip(stored(new Map([...entries].filter(([name]) => name !== 'timestamp.tsr'))))],
+    ['2', 'metadata.json does not read as a JSON object (`METADATA_INVALID_JSON`)', () => zip(stored(withEntry(entries, 'metadata.json', '[]')))],
+    ['3', 'metadata.json holds a value the metadata profile does not canonicalize (`METADATA_NOT_CANONICALIZABLE`)', () => zip(stored(entriesOf(signer, { metadataText: '{"n":1e300}', canonicalMetadata: '{"n":1e300}' })))],
+    ['3', 'canonical.bin is neither form rebuilt from response.txt and metadata.json', () => zip(stored(withEntry(entries, 'response.txt', 'another response\n')))],
+    ['4', 'hash.sha256 is not 64 hexadecimal characters', () => zip(stored(withEntry(entries, 'hash.sha256', 'xyz')))],
+    ['4', 'SHA-256(canonical.bin) differs from hash.sha256', () => zip(stored(withEntry(entries, 'hash.sha256', '0'.repeat(64))))],
+    ['5', 'public_key.pem does not read as one PEM block of an RSA SubjectPublicKeyInfo (`RSA_VERIFY_ERROR`)', () => zip(stored(withEntry(entries, 'public_key.pem', 'not a key\n')), pinOf('not a key\n'))],
+    ['5', 'the pin is not one PEM block labelled PUBLIC KEY, so the key matches no trusted key', () => zip(stored(entries), pinOf('not a key\n'))],
+    ['5', 'the key in public_key.pem differs from the pin', () => zip(stored(entries), other.pinFile)],
+    ['6', 'signature.sig is not padded base64', () => zip(stored(withEntry(entries, 'signature.sig', '!!!!')))],
+    ['6', 'signature.sig does not verify over canonical.bin', () => zip(stored(withEntry(entries, 'signature.sig', other.sign(entries.get('canonical.bin')).toString('base64'))))],
+    ['1 to 6', 'the step ended on an error of this verifier', () => verdictWithFault(stored(entries)).answer],
+  ];
+  const rows = declaredLayers();
+  assert.deepEqual(rows.map((row) => [row.step, row.failed]), cases.map(([step, failed]) => [step, failed]), 'one case here for each row of the table, in its order');
+  const layers = ['record-structure', 'record-integrity', 'signer-identity', 'platform-evidence', 'binding', 'result-applicability', 'application-policy'];
+  for (const [index, row] of rows.entries()) {
+    const answer = cases[index][2]();
+    assert.equal(answer.verdict, 'reject', row.failed);
+    if (row.step === '1 to 6') assert.ok([1, 2, 3, 4, 5, 6].includes(answer.firstFailingStep), row.failed);
+    else assert.equal(answer.firstFailingStep, Number(row.step), row.failed);
+    assert.equal(answer.rejectionLayer, row.layer, row.failed);
+    assert.ok(row.layer === null || layers.includes(row.layer), row.failed);
+    // A layer the verifier does not check is not in the table.
+    assert.ok(!['platform-evidence', 'binding', 'result-applicability', 'application-policy'].includes(row.layer), row.failed);
+    // A layer of record-structure, record-integrity or signer-identity, and
+    // null alone on answer (c).
+    assert.equal(row.layer === null, row.source === 'answer (c)', row.failed);
+  }
+  // Every place in the verifier that rejects names what failed, and there
+  // are as many as when the table was written: a place added or removed
+  // needs its row here and in the table.
+  const text = fs.readFileSync(VERIFIER, 'utf8');
+  const places = [...text.matchAll(/\breject\((\w+), ([^,]+), FAILED\.([A-Z_]+), /g)].map((m) => m[3]);
+  assert.equal(text.split(/\breject\(/).length - 1, places.length + 1, 'every call of reject names what failed; the one more is its definition');
+  assert.equal(places.length, 15);
 });

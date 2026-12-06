@@ -94,6 +94,9 @@ export const VERIFIER = Object.freeze({
 });
 export const RESULT_FILE = 'offline-check.json';
 export const VERDICT = Object.freeze({ PASS: 'pass-1-6', REJECT: 'reject' });
+// The values of rejectionLayer on a reject, as draft-sokolov-rats-aep-composition-07
+// section 12 names them. On pass-1-6 rejectionLayer is null.
+export const LAYERS = Object.freeze(['record-structure', 'record-integrity', 'signer-identity', 'platform-evidence', 'binding', 'result-applicability', 'application-policy']);
 
 const PROBE = fileURLToPath(new URL('./connect-probe.mjs', import.meta.url));
 const VERIFIER_FILE = fileURLToPath(new URL('../verifier/aep-verify.mjs', import.meta.url));
@@ -486,8 +489,11 @@ function recordFilesOf(runDir) {
 
 // What one run of the verifier answered about one file: its JSON line as
 // an object, or the words for a run that gave no answer. An answer is one
-// line that holds the five fields, names the file it was given, and agrees
-// with the exit status: 0 with pass-1-6, 1 with reject and the step.
+// line that holds the six fields in their order, names the file it was given,
+// and agrees with the exit status: 0 with pass-1-6 and a null layer, 1 with
+// reject, the step and one of the seven layers. The verifier gives reject
+// with a null layer when a step ended on an error of its own: that line
+// rejected nothing about the file, and it is not taken as an answer.
 function answerOf(child, file) {
   if (!child.started) return { reading: `not started (${plain(child.code)})` };
   if (child.timedOut) return { reading: 'no answer within the time limit' };
@@ -503,10 +509,10 @@ function answerOf(child, file) {
   } catch {
     return { reading: `exit ${child.status}, and its line is not JSON` };
   }
-  const passed = answer?.verdict === VERDICT.PASS && answer.firstFailingStep === null && child.status === 0;
-  const rejected = answer?.verdict === VERDICT.REJECT && [1, 2, 3, 4, 5, 6].includes(answer.firstFailingStep) && child.status === 1;
+  const passed = answer?.verdict === VERDICT.PASS && answer.firstFailingStep === null && answer.rejectionLayer === null && child.status === 0;
+  const rejected = answer?.verdict === VERDICT.REJECT && [1, 2, 3, 4, 5, 6].includes(answer.firstFailingStep) && LAYERS.includes(answer.rejectionLayer) && child.status === 1;
   const shaped = answer !== null && typeof answer === 'object' && !Array.isArray(answer)
-    && Object.keys(answer).join(',') === 'file,sha256,verdict,firstFailingStep,notes'
+    && Object.keys(answer).join(',') === 'file,sha256,verdict,firstFailingStep,rejectionLayer,notes'
     && answer.file === file
     && (answer.sha256 === null || /^[0-9a-f]{64}$/.test(answer.sha256))
     && Array.isArray(answer.notes) && answer.notes.length > 0 && answer.notes.every((note) => typeof note === 'string')
@@ -520,7 +526,7 @@ function answerOf(child, file) {
 // measured), and it runs the verifier once for each record file, under that
 // method, with an empty environment and the time limit. The answer holds, for the records
 // and for the tampered copies, one item per file ({ file, sha256, verdict,
-// firstFailingStep, notes }), and `findings`: each thing that makes the
+// firstFailingStep, rejectionLayer, notes }), and `findings`: each thing that makes the
 // result not as expected whatever the verdicts are (a file on disk that the
 // manifest does not name, a file the manifest names that is not on disk, a
 // hash that differs from the manifest's, a name of the manifest that is not
@@ -549,8 +555,8 @@ export async function callVerifier({ runDir, pinFile, prefix = [], timeoutMs = 1
       const child = await runChild(argv[0], argv.slice(1), timeoutMs);
       const { answer, reading } = answerOf(child, target);
       const item = answer
-        ? { file, sha256: answer.sha256, verdict: answer.verdict, firstFailingStep: answer.firstFailingStep, notes: [...answer.notes] }
-        : { file, sha256: null, verdict: VERDICT.REJECT, firstFailingStep: null, notes: [`verifier did not answer: ${reading}`] };
+        ? { file, sha256: answer.sha256, verdict: answer.verdict, firstFailingStep: answer.firstFailingStep, rejectionLayer: answer.rejectionLayer, notes: [...answer.notes] }
+        : { file, sha256: null, verdict: VERDICT.REJECT, firstFailingStep: null, rejectionLayer: null, notes: [`verifier did not answer: ${reading}`] };
       if (!answer) result.findings.push({ file, what: `the verifier did not answer: ${reading}` });
       if (onDisk && inManifest && item.sha256 !== null && item.sha256 !== manifestSha256) {
         finding(item, manifestSha256 === null ? `${MANIFEST} gives no SHA-256 for it` : `its SHA-256 differs from the one ${MANIFEST} gives`);
@@ -561,7 +567,7 @@ export async function callVerifier({ runDir, pinFile, prefix = [], timeoutMs = 1
       result[kind].push(item);
     }
     for (const name of lists[kind].stray) {
-      const item = { file: name, sha256: null, verdict: VERDICT.REJECT, firstFailingStep: null, notes: [] };
+      const item = { file: name, sha256: null, verdict: VERDICT.REJECT, firstFailingStep: null, rejectionLayer: null, notes: [] };
       finding(item, `named in the ${kind} list of ${MANIFEST}, and not a record file of that list; the verifier was not run on it`);
       result[kind].push(item);
     }

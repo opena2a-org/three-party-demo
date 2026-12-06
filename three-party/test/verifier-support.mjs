@@ -16,7 +16,7 @@ import { sha256, tempDir, THREE_PARTY } from './record-support.mjs';
 
 export const VERIFIER = path.join(THREE_PARTY, 'src', 'verifier', 'aep-verify.mjs');
 export const REQUIRED = Object.freeze(['response.txt', 'canonical.bin', 'hash.sha256', 'signature.sig', 'public_key.pem', 'metadata.json', 'timestamp.tsr']);
-export const ANSWER_KEYS = Object.freeze(['file', 'sha256', 'verdict', 'firstFailingStep', 'notes']);
+export const ANSWER_KEYS = Object.freeze(['file', 'sha256', 'verdict', 'firstFailingStep', 'rejectionLayer', 'notes']);
 export const NOT_RUN = 'steps 7 to 10 not run by this verifier';
 export const EARLY_FORM = 'step 3: early response form (response.txt alone); metadata is not signature-bound';
 export const USAGE = 'usage: node three-party/src/verifier/aep-verify.mjs <package.aep> --pin <public key PEM file>\n';

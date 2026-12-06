@@ -173,7 +173,8 @@ Offline check output (`offline-check.json`): `runId`, `at` (RFC 3339 UTC), `veri
 `written for this demo from the format text, steps 1 to 6`), `pin` (the path of the pin file the check read,
 from the directory that holds the run directory, for example `.pins/<runId>.pub.pem`), `pinSha256` (hex of
 the pin file's bytes), `network` (the method and both readings of the network control, below), `records`
-(array of `{file, sha256, verdict, firstFailingStep, notes}` with verdict `pass-1-6` or `reject`), `tampered`
+(array of `{file, sha256, verdict, firstFailingStep, rejectionLayer, notes}` with verdict `pass-1-6` or `reject`, and
+`rejectionLayer` as section 9 gives it), `tampered`
 (same shape), `summary` (`{pass, reject, expectedRejects}`), `networkDenied` (`yes` or `not measured`).
 
 The network control. The check starts a listener of its own on 127.0.0.1 and runs one probe twice: with no
@@ -236,6 +237,68 @@ invoice) and scene 6 (the audit of a run's records). Scenes 3 (tampered agent), 
 the bank received) are named in the map and are not built; the screens do not list them. Motion explains a
 change of state and nothing else; with reduced motion asked for, nothing animates. No person's name appears on
 any screen.
+
+## 9. The layer of a rejection
+
+The verifier's line has six members, in this order: `file`, `sha256`, `verdict`, `firstFailingStep`,
+`rejectionLayer`, `notes`. `rejectionLayer` says at which layer the package was rejected, so that two verifiers
+can be compared on why they rejected and not only on whether. It is `null` on `pass-1-6`. On `reject` it is one
+of seven fixed values:
+
+`record-structure`, `record-integrity`, `signer-identity`, `platform-evidence`, `binding`,
+`result-applicability`, `application-policy`.
+
+The values are those of draft-sokolov-rats-aep-composition-07, section 12, last paragraph: record-structure is
+the archive and its entries; record-integrity is canonical bytes, digest and signature; binding is a digest in the
+AEP Evidence Claims-Set that does not match its object. Three cases are read as follows. The source of each is
+the author's answer, to be stated in the next revision of the draft.
+
+- (a) An entry that is present and does not read in the form the format gives it is a fault of record-structure,
+  whichever step notices it. Record-integrity begins only when every entry reads and two of them disagree.
+- (b) A public key that cannot be read as an RSA SubjectPublicKeyInfo is a fault of record-structure.
+  Signer-identity is for a key that reads and is not one the caller trusts.
+- (c) A verifier that could not finish a step because of its own error has rejected nothing, and that is no
+  layer.
+
+The verifier derives the layer in one function, `layerOf`, from what failed. Each place that rejects names what
+failed, and the table gives its layer. "This verifier's own choice" marks a case that the draft's sentence and
+the three answers do not settle; the choice is this verifier's own, made by the draft's sentence.
+
+| step | what failed | layer | source |
+|---|---|---|---|
+| 1 | the package file cannot be read | `record-structure` | the draft: the archive |
+| 1 | the archive is larger than 64 MiB, and it is not read | `record-structure` | the draft: the archive |
+| 1 | the archive does not read as a ZIP archive within the rules of step 1 | `record-structure` | the draft: the archive |
+| 1 | an entry name is repeated | `record-structure` | the draft: the entries |
+| 1 | a safety limit of step 1 is passed: entries, one entry, or all entries expanded | `record-structure` | the draft: the archive |
+| 1 | a required entry is missing | `record-structure` | the draft: the entries |
+| 2 | metadata.json does not read as a JSON object (`METADATA_INVALID_JSON`) | `record-structure` | answer (a) |
+| 3 | metadata.json holds a value the metadata profile does not canonicalize (`METADATA_NOT_CANONICALIZABLE`) | `record-structure` | this verifier's own choice |
+| 3 | canonical.bin is neither form rebuilt from response.txt and metadata.json | `record-integrity` | the draft: canonical bytes |
+| 4 | hash.sha256 is not 64 hexadecimal characters | `record-structure` | answer (a) |
+| 4 | SHA-256(canonical.bin) differs from hash.sha256 | `record-integrity` | the draft: digest |
+| 5 | public_key.pem does not read as one PEM block of an RSA SubjectPublicKeyInfo (`RSA_VERIFY_ERROR`) | `record-structure` | answer (b) |
+| 5 | the pin is not one PEM block labelled PUBLIC KEY, so the key matches no trusted key | `signer-identity` | this verifier's own choice |
+| 5 | the key in public_key.pem differs from the pin | `signer-identity` | answer (b) |
+| 6 | signature.sig is not padded base64 | `record-structure` | answer (a) |
+| 6 | signature.sig does not verify over canonical.bin | `record-integrity` | the draft: signature |
+| 1 to 6 | the step ended on an error of this verifier | `null` | answer (c) |
+
+The two choices of this verifier. Metadata outside the profile's domain (a number outside the safe integer range,
+a number that is not finite, an unpaired surrogate) is read as an entry that does not read in its form: no two
+entries disagree, so it is not record-integrity. A pin that is not one PEM block leaves the caller trusting no
+key, so the key of the package, which reads, is not one the caller trusts.
+
+A step that ended on an error of this verifier keeps the verdict `reject` and its step, and its `rejectionLayer`
+is `null`. The offline check takes such a line as no answer of the verifier: the file is reported, and it is
+not counted as rejected as expected.
+
+This verifier runs steps 1 to 6 alone. It checks no platform evidence, no AEP Evidence Claims-Set, no result
+and no application policy, so it never gives `platform-evidence`, `binding`, `result-applicability` or
+`application-policy`.
+
+A verifier that ends with exit 2 and no line (a wrong argument, a pin that cannot be read) rejected nothing, by
+(c), and gives no layer.
 
 ## Revision 3
 

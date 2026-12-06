@@ -75,12 +75,12 @@ test('the example result is a result of this tree: it names the verifier by the 
   assert.equal(example.pin, `../runs.pins/${example.runId}.pub.pem`);
   assert.equal(example.network, `denied: sandbox-exec profile ${PROFILE}; control: CONNECTED outside, EPERM inside`);
   for (const item of [...example.records, ...example.tampered]) {
-    assert.deepEqual(Object.keys(item), ['file', 'sha256', 'verdict', 'firstFailingStep', 'notes']);
+    assert.deepEqual(Object.keys(item), ['file', 'sha256', 'verdict', 'firstFailingStep', 'rejectionLayer', 'notes']);
     assert.match(item.sha256, /^[0-9a-f]{64}$/);
     assert.equal(item.notes.at(-1), NOT_RUN);
   }
-  assert.deepEqual(example.records.map((item) => [item.verdict, item.firstFailingStep]), example.records.map(() => ['pass-1-6', null]));
-  assert.deepEqual(example.tampered.map((item) => [item.verdict, item.firstFailingStep]), [['reject', 3]]);
+  assert.deepEqual(example.records.map((item) => [item.verdict, item.firstFailingStep, item.rejectionLayer]), example.records.map(() => ['pass-1-6', null, null]));
+  assert.deepEqual(example.tampered.map((item) => [item.verdict, item.firstFailingStep, item.rejectionLayer]), [['reject', 3, 'record-integrity']]);
   assert.deepEqual(example.summary, { pass: example.records.length, reject: 1, expectedRejects: 1 });
   // The records it names are the ones the example manifest names.
   const manifest = readJson(path.join(THREE_PARTY, 'examples', 'manifest.json'));
@@ -124,8 +124,8 @@ test('run by the check with an empty environment, the verifier answers for each 
   const pin = pinFileOf(run.runDir);
   const answer = await callVerifier({ runDir: run.runDir, pinFile: pin, prefix: [process.execPath, witness, seen, '--'] });
   assert.deepEqual(answer.findings, []);
-  assert.deepEqual(answer.records, manifest.records.map((record) => ({ file: record.file, sha256: record.sha256, verdict: 'pass-1-6', firstFailingStep: null, notes: [NOT_RUN] })));
-  assert.deepEqual(answer.tampered.map((copy) => ({ file: copy.file, verdict: copy.verdict, firstFailingStep: copy.firstFailingStep })), manifest.tampered.map((copy) => ({ file: copy.file, verdict: 'reject', firstFailingStep: 3 })));
+  assert.deepEqual(answer.records, manifest.records.map((record) => ({ file: record.file, sha256: record.sha256, verdict: 'pass-1-6', firstFailingStep: null, rejectionLayer: null, notes: [NOT_RUN] })));
+  assert.deepEqual(answer.tampered.map((copy) => ({ file: copy.file, verdict: copy.verdict, firstFailingStep: copy.firstFailingStep, rejectionLayer: copy.rejectionLayer })), manifest.tampered.map((copy) => ({ file: copy.file, verdict: 'reject', firstFailingStep: 3, rejectionLayer: 'record-integrity' })));
 
   // One run of the verifier per record file, each given the file and the
   // pin and nothing else, each with no variable of this process.
@@ -172,7 +172,7 @@ test('under the method of this platform the verifier cannot reach a listener on 
     const file = path.join(written.runDir, record.file);
     const answered = await run([...HERE.argv, process.execPath, VERIFIER_FILE, file, '--pin', pinFileOf(written.runDir)]);
     assert.equal(answered.status, 0);
-    assert.deepEqual(JSON.parse(answered.stdout), { file, sha256: record.sha256, verdict: 'pass-1-6', firstFailingStep: null, notes: [NOT_RUN] });
+    assert.deepEqual(JSON.parse(answered.stdout), { file, sha256: record.sha256, verdict: 'pass-1-6', firstFailingStep: null, rejectionLayer: null, notes: [NOT_RUN] });
   } finally {
     await new Promise((resolve) => { server.close(resolve); });
   }
