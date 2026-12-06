@@ -37,6 +37,7 @@ const CURRENCY = /^[A-Z]{3}$/;
 // A plain JSON object, as JSON.parse and structuredClone give one.
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
   && [Object.prototype, null].includes(Object.getPrototypeOf(v));
+const isNonEmptyString = (v) => typeof v === 'string' && v.length > 0;
 
 function quote(s) {
   if (!s.isWellFormed()) throw new TypeError('a string with a lone surrogate is not I-JSON');
@@ -138,6 +139,9 @@ const wellFormedActions = (v) => Array.isArray(v) && v.length > 0 && v.every((a)
 // together (Section 9.1.1, items 1 and 2).
 function entryDecision(e, request) {
   if (!isObject(e) || e.type !== RESOURCE_ACCESS) return 'no authority';
+  // An entry that names no resource applies to no request, whatever its
+  // resource_match.
+  if (!isNonEmptyString(e.resource)) return 'no authority';
   const exact = e.resource_match === undefined || e.resource_match === 'exact';
   if (exact && e.resource !== request.resource) return 'no authority';
   if (!wellFormedActions(e.actions)) return 'unenforceable';
@@ -179,18 +183,21 @@ export function authorizeRequest(entries, request) {
 }
 
 const invalidToken = (category, reason) => ({ allowed: false, status: 401, category, reason, challenge: 'Bearer error="invalid_token"' });
+const unavailable = (reason) => ({ allowed: false, status: 503, category: 'RESOLUTION_UNAVAILABLE', reason, challenge: null });
 
 // The payment API's decision on a Mission-bound access token, resolved
 // issuer-locally against the bank's Mission records (Section 9.2.4).
 //
 //   config: { issuer, resource, missions }: the bank's Mission issuer, the
 //   payment API's resource identifier (also its audience), and a Map from
-//   Mission id to record. Without the records the resolution cannot be
-//   completed, which is a 503, never a statement about the token.
+//   Mission id to record. Without the records, or without an issuer and a
+//   resource that are each a non-empty string, the resolution cannot be
+//   completed, which is a 503 decided before the token is read, never a
+//   statement about the token.
 export function decideMissionRequest(token, operation, config, now) {
-  if (!config || !(config.missions instanceof Map)) {
-    return { allowed: false, status: 503, category: 'RESOLUTION_UNAVAILABLE', reason: 'the bank has no Mission state to resolve the token against', challenge: null };
-  }
+  if (!config || !(config.missions instanceof Map)) return unavailable('the bank has no Mission state to resolve the token against');
+  if (!isNonEmptyString(config.issuer)) return unavailable('the bank has no Mission issuer to resolve the token against');
+  if (!isNonEmptyString(config.resource)) return unavailable('the bank has no resource identifier for the payment API to resolve the token against');
   const m = token.mission;
   if (!isObject(m) || typeof m.id !== 'string' || typeof m.issuer !== 'string') return invalidToken('NOT_ACTIVE', 'the mission member is malformed');
   // Section 9.1.1 item 6: a trusted Mission issuer, equal to the token's iss.
