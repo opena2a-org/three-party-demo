@@ -253,10 +253,11 @@ the archive and its entries; record-integrity is canonical bytes, digest and sig
 AEP Evidence Claims-Set that does not match its object. Three cases are read as follows. The source of each is
 the author's answer, to be stated in the next revision of the draft.
 
-- (a) An entry that is present and does not read in the form the format gives it is a fault of record-structure,
-  whichever step notices it. Record-integrity begins only when every entry reads and two of them disagree.
-- (b) A public key that cannot be read as an RSA SubjectPublicKeyInfo is a fault of record-structure.
-  Signer-identity is for a key that reads and is not one the caller trusts.
+- (a) When an entry exists and is not written the way the format defines that entry, the layer is record-structure,
+  at whatever step the verifier finds this. The layer is record-integrity only when all entries are well formed and
+  the contents of two of them do not match.
+- (b) A public key that does not parse as an RSA SubjectPublicKeyInfo is a fault of record-structure. The layer is
+  signer-identity when the key parses and the caller has not pinned it.
 - (c) A verifier that could not finish a step because of its own error has rejected nothing, and that is no
   layer.
 
@@ -285,9 +286,9 @@ the three answers do not settle; the choice is this verifier's own, made by the 
 | 1 to 6 | the step ended on an error of this verifier | `null` | answer (c) |
 
 The two choices of this verifier. Metadata outside the profile's domain (a number outside the safe integer range,
-a number that is not finite, an unpaired surrogate) is read as an entry that does not read in its form: no two
-entries disagree, so it is not record-integrity. A pin that is not one PEM block leaves the caller trusting no
-key, so the key of the package, which reads, is not one the caller trusts.
+a number that is not finite, an unpaired surrogate) is treated as a malformed entry: no pair of entries is in
+conflict, so it is not record-integrity. A pin that is not one PEM block means the caller has pinned no key, so the
+package's key, although well formed, is not a pinned key.
 
 A step that ended on an error of this verifier keeps the verdict `reject` and its step, and its `rejectionLayer`
 is `null`. The offline check takes such a line as no answer of the verifier: the file is reported, and it is

@@ -898,13 +898,13 @@ test('answer (a): an entry that is present and does not read in its form is reco
   for (const text of ['!!!!', 'abc', 'ab=c']) {
     rejectsAt(verdictOn(stored(withEntry(entries, 'signature.sig', text))), 6, STRUCTURE, /^step 6: signature\.sig is not padded base64/);
   }
-  // Every entry reads, and two of them disagree.
+  // All entries are well formed, and the contents of two do not match.
   rejectsAt(verdictOn(stored(withEntry(entries, 'hash.sha256', '0'.repeat(64)))), 4, INTEGRITY, /^step 4: SHA-256\(canonical\.bin\) differs from hash\.sha256$/);
   rejectsAt(verdictOn(stored(withEntry(entries, 'response.txt', 'another response\n'))), 3, INTEGRITY, /^step 3: canonical\.bin is neither/);
   rejectsAt(verdictOn(stored(withEntry(entries, 'signature.sig', other.sign(entries.get('canonical.bin')).toString('base64')))), 6, INTEGRITY, /^step 6: signature\.sig does not verify/);
 });
 
-test('answer (b): a public key that cannot be read as an RSA SubjectPublicKeyInfo is record-structure; a key that reads and is not the pinned key is signer-identity', { ...LIMIT }, () => {
+test('answer (b): a public key that does not parse as an RSA SubjectPublicKeyInfo is record-structure; a well-formed key that is not the pinned key is signer-identity', { ...LIMIT }, () => {
   const entries = entriesOf(signer);
   const ec = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' }).publicKey.export({ type: 'spki', format: 'pem' });
   const pss = crypto.generateKeyPairSync('rsa-pss', { modulusLength: 2048 }).publicKey.export({ type: 'spki', format: 'pem' });
@@ -1008,4 +1008,18 @@ test('the table of CONTRACT.md section 9 is what the verifier does: one package 
   const places = [...text.matchAll(/\breject\((\w+), ([^,]+), FAILED\.([A-Z_]+), /g)].map((m) => m[3]);
   assert.equal(text.split(/\breject\(/).length - 1, places.length + 1, 'every call of reject names what failed; the one more is its definition');
   assert.equal(places.length, 15);
+});
+
+test('CONTRACT.md section 9 states cases (a) and (b) in these words, however its lines are wrapped', { ...LIMIT }, () => {
+  const text = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'CONTRACT.md'), 'utf8');
+  const section = text.split(/\n(?=## )/).find((part) => part.startsWith('## 9. The layer of a rejection\n'));
+  assert.ok(section, 'CONTRACT.md has no section "## 9. The layer of a rejection"');
+  // Runs of whitespace are folded to one space, so a line wrap does not matter.
+  const folded = section.replace(/\s+/g, ' ');
+  for (const words of [
+    '(a) When an entry exists and is not written the way the format defines that entry, the layer is record-structure, at whatever step the verifier finds this. The layer is record-integrity only when all entries are well formed and the contents of two of them do not match.',
+    '(b) A public key that does not parse as an RSA SubjectPublicKeyInfo is a fault of record-structure. The layer is signer-identity when the key parses and the caller has not pinned it.',
+  ]) {
+    assert.ok(folded.includes(words), `section 9 does not state: ${words}`);
+  }
 });
