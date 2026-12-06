@@ -3,7 +3,7 @@
   "at": "2026-11-15T13:54:10Z",
   "verifier": {
     "entry": "three-party/src/verifier/aep-verify.mjs",
-    "sha256": "ed2232e6cd03e1f74eb73f132c3989cb7c8ffb729f5f6e54126c0f4db7462ca5",
+    "sha256": "6c8c6944b3f42c72f3ead54ffd73589f0ee767d1e0b27224026b248d7d95524e",
     "source": "written for this demo from the format text, steps 1 to 6"
   },
   "pin": "../runs.pins/clean-20261115T135409Z.pub.pem",
@@ -15,6 +15,7 @@
       "sha256": "8dee5f17be6a1d5f1a29d0236fbe6e3b29cb7f98029d8515b7cd61b74ce6c3ee",
       "verdict": "pass-1-6",
       "firstFailingStep": null,
+      "rejectionLayer": null,
       "notes": [
         "steps 7 to 10 not run by this verifier"
       ]
@@ -24,6 +25,7 @@
       "sha256": "139f48d51cad1570f0b437ab397ee2df69a10de1d8d0a2a64fd48fce6f16dff8",
       "verdict": "pass-1-6",
       "firstFailingStep": null,
+      "rejectionLayer": null,
       "notes": [
         "steps 7 to 10 not run by this verifier"
       ]
@@ -33,6 +35,7 @@
       "sha256": "90e0360b89ca1f88b58dffdb7d8cca9a1ff1c7f958e32b290a62352940d8cca2",
       "verdict": "pass-1-6",
       "firstFailingStep": null,
+      "rejectionLayer": null,
       "notes": [
         "steps 7 to 10 not run by this verifier"
       ]
@@ -42,6 +45,7 @@
       "sha256": "4957771ed69fdbfb09bbe229fa38a873c3b10bee9f87382c53c49ae4656c930a",
       "verdict": "pass-1-6",
       "firstFailingStep": null,
+      "rejectionLayer": null,
       "notes": [
         "steps 7 to 10 not run by this verifier"
       ]
@@ -51,6 +55,7 @@
       "sha256": "a09dbacdd397e5b8315daed1322228d3dc546205df38d4d520ed208afe21027d",
       "verdict": "pass-1-6",
       "firstFailingStep": null,
+      "rejectionLayer": null,
       "notes": [
         "steps 7 to 10 not run by this verifier"
       ]
@@ -62,6 +67,7 @@
       "sha256": "866d8d5e80c0c11f03d9d009da6bf2c9b355d23cf55e119544fcd9f03aa6b21e",
       "verdict": "reject",
       "firstFailingStep": 3,
+      "rejectionLayer": "record-integrity",
       "notes": [
         "step 3: canonical.bin is neither response.txt, LF, JCS(metadata.json) nor response.txt alone",
         "steps 7 to 10 not run by this verifier"

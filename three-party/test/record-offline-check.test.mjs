@@ -139,8 +139,8 @@ test('the offline check on a written run prints private key: absent, what it fou
   assert.equal(result.network, here.network);
   assert.equal(result.networkDenied, here.networkDenied);
   if (HERE.method !== null) assert.deepEqual([result.network, result.networkDenied], [NETWORK_OF[HERE.method], 'yes']);
-  assert.deepEqual(result.records, own.manifest.records.map((record) => ({ file: record.file, sha256: record.sha256, verdict: 'pass-1-6', firstFailingStep: null, notes: [NOT_RUN] })));
-  assert.deepEqual(result.tampered, own.manifest.tampered.map((copy) => ({ file: copy.file, sha256: copy.sha256, verdict: 'reject', firstFailingStep: 3, notes: [STEP_3, NOT_RUN] })));
+  assert.deepEqual(result.records, own.manifest.records.map((record) => ({ file: record.file, sha256: record.sha256, verdict: 'pass-1-6', firstFailingStep: null, rejectionLayer: null, notes: [NOT_RUN] })));
+  assert.deepEqual(result.tampered, own.manifest.tampered.map((copy) => ({ file: copy.file, sha256: copy.sha256, verdict: 'reject', firstFailingStep: 3, rejectionLayer: 'record-integrity', notes: [STEP_3, NOT_RUN] })));
   assert.deepEqual(result.summary, { pass: own.manifest.records.length, reject: 1, expectedRejects: 1 });
   for (const item of [...result.records, ...result.tampered]) assert.equal(item.sha256, sha256(fs.readFileSync(path.join(own.runDir, item.file))), item.file);
 
@@ -208,7 +208,7 @@ test('a run whose tampered copy was replaced by a copy of the untampered record 
     '',
   ].join('\n'));
   const result = readJson(resultFile(own.runDir));
-  assert.deepEqual(result.tampered, [{ file: copy.file, sha256: original.sha256, verdict: 'pass-1-6', firstFailingStep: null, notes: ['offline check: its SHA-256 differs from the one records/manifest.json gives', NOT_RUN] }]);
+  assert.deepEqual(result.tampered, [{ file: copy.file, sha256: original.sha256, verdict: 'pass-1-6', firstFailingStep: null, rejectionLayer: null, notes: ['offline check: its SHA-256 differs from the one records/manifest.json gives', NOT_RUN] }]);
   assert.deepEqual(result.summary, { pass: own.manifest.records.length + 1, reject: 0, expectedRejects: 1 });
   assert.equal(EXIT.NOT_AS_EXPECTED, 4);
 });
@@ -224,7 +224,7 @@ test('a difference between the disk and the manifest ends with exit 4 and names 
   assert.ok(omittedRan.lines.includes(`${dropped.file}: pass-1-6`));
   assert.equal(omittedRan.lines.at(-2), `result: ${omitted.manifest.records.length} passed steps 1 to 6, 1 rejected (1 expected)`);
   const firstResult = readJson(resultFile(omitted.runDir));
-  assert.deepEqual(firstResult.records.find((item) => item.file === dropped.file), { file: dropped.file, sha256: dropped.sha256, verdict: 'pass-1-6', firstFailingStep: null, notes: ['offline check: on disk and not named in records/manifest.json', NOT_RUN] });
+  assert.deepEqual(firstResult.records.find((item) => item.file === dropped.file), { file: dropped.file, sha256: dropped.sha256, verdict: 'pass-1-6', firstFailingStep: null, rejectionLayer: null, notes: ['offline check: on disk and not named in records/manifest.json', NOT_RUN] });
   assert.deepEqual(firstResult.records.map((item) => item.file), omitted.manifest.records.map((record) => record.file));
 
   // The manifest names a record, and a tampered copy, that are not on disk.
@@ -244,7 +244,7 @@ test('a difference between the disk and the manifest ends with exit 4 and names 
     '',
   ].join('\n'));
   const secondResult = readJson(resultFile(missing.runDir));
-  const cannotBeRead = { sha256: null, verdict: 'reject', firstFailingStep: 1, notes: ['offline check: named in records/manifest.json and not on disk', 'step 1: the package cannot be read (ENOENT)', NOT_RUN] };
+  const cannotBeRead = { sha256: null, verdict: 'reject', firstFailingStep: 1, rejectionLayer: 'record-structure', notes: ['offline check: named in records/manifest.json and not on disk', 'step 1: the package cannot be read (ENOENT)', NOT_RUN] };
   assert.deepEqual(secondResult.records[0], { file: gone.file, ...cannotBeRead });
   assert.deepEqual(secondResult.tampered, [{ file: goneCopy.file, ...cannotBeRead }]);
   // The copy that is not there counts as rejected, and the exit status still says the result is not as expected.
@@ -262,7 +262,7 @@ test('a difference between the disk and the manifest ends with exit 4 and names 
   const strays = thirdResult.records.slice(strayed.manifest.records.length);
   assert.deepEqual(strays.map((item) => item.file), names);
   for (const item of strays) {
-    assert.deepEqual({ sha256: item.sha256, verdict: item.verdict, firstFailingStep: item.firstFailingStep, notes: item.notes }, { sha256: null, verdict: 'reject', firstFailingStep: null, notes: ['offline check: named in the records list of records/manifest.json, and not a record file of that list; the verifier was not run on it'] });
+    assert.deepEqual({ sha256: item.sha256, verdict: item.verdict, firstFailingStep: item.firstFailingStep, rejectionLayer: item.rejectionLayer, notes: item.notes }, { sha256: null, verdict: 'reject', firstFailingStep: null, rejectionLayer: null, notes: ['offline check: named in the records list of records/manifest.json, and not a record file of that list; the verifier was not run on it'] });
     assert.ok(third.lines.includes(`${item.file}: rejected (no answer of the verifier on it)`));
   }
 });
@@ -318,8 +318,18 @@ test('a verifier run that gives no answer is not read as a verdict of the verifi
     [answering('nothing', []), 'exit 0, and what it printed is not one line', {}],
     [answering('not-json', ['process.stdout.write("pass-1-6\\n");']), 'exit 0, and its line is not JSON', {}],
     [answering('part-of-an-answer', ['process.stdout.write(JSON.stringify({ verdict: "pass-1-6", firstFailingStep: null }) + "\\n");']), 'exit 0, and its line is not the verifier\'s answer', {}],
-    [answering('another-file', ['process.stdout.write(JSON.stringify({ file: "/another/file.aep", sha256: null, verdict: "pass-1-6", firstFailingStep: null, notes: ["steps 7 to 10 not run by this verifier"] }) + "\\n");']), 'exit 0, and its line is not the verifier\'s answer', {}],
-    [answering('pass-with-exit-1', ['process.stdout.write(JSON.stringify({ file: command[2], sha256: null, verdict: "pass-1-6", firstFailingStep: null, notes: ["steps 7 to 10 not run by this verifier"] }) + "\\n");', 'process.exit(1);']), 'exit 1, and its line is not the verifier\'s answer', {}],
+    [answering('another-file', ['process.stdout.write(JSON.stringify({ file: "/another/file.aep", sha256: null, verdict: "pass-1-6", firstFailingStep: null, rejectionLayer: null, notes: ["steps 7 to 10 not run by this verifier"] }) + "\\n");']), 'exit 0, and its line is not the verifier\'s answer', {}],
+    [answering('pass-with-exit-1', ['process.stdout.write(JSON.stringify({ file: command[2], sha256: null, verdict: "pass-1-6", firstFailingStep: null, rejectionLayer: null, notes: ["steps 7 to 10 not run by this verifier"] }) + "\\n");', 'process.exit(1);']), 'exit 1, and its line is not the verifier\'s answer', {}],
+    // The line of five members, with no rejectionLayer.
+    [answering('five-members', ['process.stdout.write(JSON.stringify({ file: command[2], sha256: null, verdict: "pass-1-6", firstFailingStep: null, notes: ["steps 7 to 10 not run by this verifier"] }) + "\\n");']), 'exit 0, and its line is not the verifier\'s answer', {}],
+    // The six members out of their order.
+    [answering('layer-last', ['process.stdout.write(JSON.stringify({ file: command[2], sha256: null, verdict: "pass-1-6", firstFailingStep: null, notes: ["steps 7 to 10 not run by this verifier"], rejectionLayer: null }) + "\\n");']), 'exit 0, and its line is not the verifier\'s answer', {}],
+    // A layer that does not fit the verdict: one on a pass, none on a reject
+    // (the line of a step that ended on an error of the verifier), and a word
+    // that is not one of the seven.
+    [answering('pass-with-a-layer', ['process.stdout.write(JSON.stringify({ file: command[2], sha256: null, verdict: "pass-1-6", firstFailingStep: null, rejectionLayer: "record-structure", notes: ["steps 7 to 10 not run by this verifier"] }) + "\\n");']), 'exit 0, and its line is not the verifier\'s answer', {}],
+    [answering('reject-with-no-layer', ['process.stdout.write(JSON.stringify({ file: command[2], sha256: null, verdict: "reject", firstFailingStep: 3, rejectionLayer: null, notes: ["step 3: the step ended on an error of this verifier", "steps 7 to 10 not run by this verifier"] }) + "\\n");', 'process.exit(1);']), 'exit 1, and its line is not the verifier\'s answer', {}],
+    [answering('reject-with-another-word', ['process.stdout.write(JSON.stringify({ file: command[2], sha256: null, verdict: "reject", firstFailingStep: 3, rejectionLayer: "record-content", notes: ["steps 7 to 10 not run by this verifier"] }) + "\\n");', 'process.exit(1);']), 'exit 1, and its line is not the verifier\'s answer', {}],
     [answering('exit-2', ['process.stderr.write("aep-verify: the pin cannot be read (ENOENT)\\n");', 'process.exit(2);']), 'exit 2 (aep-verify: the pin cannot be read (ENOENT))', {}],
     [answering('never-answers', ['setInterval(() => {}, 1000);']), 'no answer within the time limit', { timeoutMs: 1500 }],
   ];
@@ -328,7 +338,7 @@ test('a verifier run that gives no answer is not read as a verdict of the verifi
     assert.equal(answer.exitCode, 4, reading);
     assert.deepEqual(answer.lines.slice(0, 2), ['private key: absent', 'network denied: yes'], reading);
     assert.deepEqual(answer.lines.slice(4), [...files.map((file) => `${file}: rejected (no answer of the verifier on it)`), 'result: 0 passed steps 1 to 6, 2 rejected (1 expected)', 'written: offline-check.json'], reading);
-    const noAnswer = files.map((file) => ({ file, sha256: null, verdict: 'reject', firstFailingStep: null, notes: [`verifier did not answer: ${reading}`] }));
+    const noAnswer = files.map((file) => ({ file, sha256: null, verdict: 'reject', firstFailingStep: null, rejectionLayer: null, notes: [`verifier did not answer: ${reading}`] }));
     assert.deepEqual([...answer.result.records, ...answer.result.tampered], noAnswer, reading);
     assert.deepEqual(answer.result, readJson(resultFile(own.runDir)), reading);
     assert.equal(answer.result.networkDenied, 'yes', reading);
@@ -539,7 +549,7 @@ test('where no method shows the denial, the check prints network denied: not mea
     assert.deepEqual(Object.keys(result), RESULT_KEYS);
     assert.equal(result.network, `not measured: sandbox-exec could not be applied here; sandbox-exec profile ${PROFILE}; control: CONNECTED outside, ${inside} inside`);
     assert.equal(result.networkDenied, 'not measured');
-    assert.deepEqual(result.records, own.manifest.records.map((record) => ({ file: record.file, sha256: record.sha256, verdict: 'pass-1-6', firstFailingStep: null, notes: [NOT_RUN] })));
+    assert.deepEqual(result.records, own.manifest.records.map((record) => ({ file: record.file, sha256: record.sha256, verdict: 'pass-1-6', firstFailingStep: null, rejectionLayer: null, notes: [NOT_RUN] })));
     assert.deepEqual(result.summary, { pass: own.manifest.records.length, reject: 1, expectedRejects: 1 });
   }
   assert.equal(LINE.NETWORK_NOT_MEASURED, 'network denied: not measured');
@@ -563,7 +573,7 @@ test('on Windows no method is used: the check says so in words, runs the verifie
   assert.deepEqual(readJson(resultFile(own.runDir)), answer.result);
   assert.deepEqual(Object.keys(answer.result), RESULT_KEYS);
   assert.deepEqual([answer.result.network, answer.result.networkDenied], [`not measured: ${WINDOWS_REASON}`, 'not measured']);
-  assert.deepEqual(answer.result.tampered.map((item) => [item.verdict, item.firstFailingStep]), [['reject', 3]]);
+  assert.deepEqual(answer.result.tampered.map((item) => [item.verdict, item.firstFailingStep, item.rejectionLayer]), [['reject', 3, 'record-integrity']]);
 
   // A tampered copy that is not rejected: the result is written, and the check ends with 4.
   const copy = own.manifest.tampered[0];
@@ -786,8 +796,8 @@ test('the one place the verifier is run from runs it on each record file of a wr
   const before = stateOf(path.dirname(run.runDir));
   const answer = await callVerifier({ runDir: run.runDir, pinFile: pinFileOf(run.runDir), prefix: HERE.argv ?? [] });
   assert.deepEqual(Object.keys(answer), ['records', 'tampered', 'findings']);
-  assert.deepEqual(answer.records, manifest.records.map((record) => ({ file: record.file, sha256: record.sha256, verdict: 'pass-1-6', firstFailingStep: null, notes: [NOT_RUN] })));
-  assert.deepEqual(answer.tampered, manifest.tampered.map((copy) => ({ file: copy.file, sha256: copy.sha256, verdict: 'reject', firstFailingStep: 3, notes: [STEP_3, NOT_RUN] })));
+  assert.deepEqual(answer.records, manifest.records.map((record) => ({ file: record.file, sha256: record.sha256, verdict: 'pass-1-6', firstFailingStep: null, rejectionLayer: null, notes: [NOT_RUN] })));
+  assert.deepEqual(answer.tampered, manifest.tampered.map((copy) => ({ file: copy.file, sha256: copy.sha256, verdict: 'reject', firstFailingStep: 3, rejectionLayer: 'record-integrity', notes: [STEP_3, NOT_RUN] })));
   assert.deepEqual(answer.findings, []);
   assert.deepEqual(stateOf(path.dirname(run.runDir)), before, 'the run it read is as it was');
 

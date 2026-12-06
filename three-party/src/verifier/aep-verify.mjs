@@ -10,13 +10,20 @@
 //
 //   {"file":<the path given>,"sha256":<hex of the package bytes>,
 //    "verdict":"pass-1-6"|"reject","firstFailingStep":<1 to 6, or null>,
-//    "notes":[<strings>]}
+//    "rejectionLayer":<a layer, or null>,"notes":[<strings>]}
 //
-// and exits 0 on pass-1-6 and 1 on reject. A wrong argument, or a pin that
-// cannot be read, ends it with exit 2, one line on standard error and no
-// verdict line. A package that cannot be read is rejected at step 1, with
-// null in the place of its hash; so is a package file of more than 64 MiB,
-// which is not read. A pin that is read and is not one PEM block labelled
+// and exits 0 on pass-1-6 and 1 on reject. rejectionLayer is null on
+// pass-1-6. On reject it is the layer of the rejection, one of the fixed
+// values of draft-sokolov-rats-aep-composition-07 section 12, given by
+// layerOf from what failed (below); steps 1 to 6 give record-structure,
+// record-integrity or signer-identity. A step that ended on an error of this
+// verifier rejected nothing about the package, and its layer is null.
+//
+// A wrong argument, or a pin that cannot be read, ends it with exit 2, one
+// line on standard error and no verdict line, and so with no layer. A
+// package that cannot be read is rejected at step 1, with null in the place
+// of its hash; so is a package file of more than 64 MiB, which is not read.
+// A pin that is read and is not one PEM block labelled
 // PUBLIC KEY matches no key: a package that reaches step 5 is rejected
 // there.
 //
@@ -132,9 +139,41 @@ const trimmed = (text) => text.replace(/^[\t\n\v\f\r ]+|[\t\n\v\f\r ]+$/g, '');
 // A note that ends in the name the format gives to the failure.
 const named = (why, name) => `${why} (${name})`;
 
-// Marks the package as rejected at a step and gives that step's note.
-function reject(pkg, step, why) {
+// What failed, as each place that rejects names it.
+const FAILED = Object.freeze({
+  // The archive: it cannot be read, or it breaks a rule or a limit of step 1.
+  ARCHIVE: 'archive',
+  // A required entry that is not in the archive.
+  ENTRY_MISSING: 'entry missing',
+  // An entry that is present and does not read in the form the format gives
+  // it, whichever step notices it.
+  ENTRY_FORM: 'entry form',
+  // Entries that all read, two of which disagree: canonical bytes, digest or
+  // signature.
+  ENTRIES_DISAGREE: 'entries disagree',
+  // A key that reads and is not one the caller trusts.
+  KEY_NOT_TRUSTED: 'key not trusted',
+  // An error of this verifier, which rejects nothing about the package.
+  OWN_ERROR: 'own error',
+});
+
+// The layer of a rejection, as draft-sokolov-rats-aep-composition-07
+// section 12 names them, from what failed: the archive and its entries are
+// record-structure; entries that read and disagree are record-integrity; a
+// key that reads and is not trusted is signer-identity; an error of this
+// verifier is no layer (null). Steps 1 to 6 give no other layer.
+function layerOf(failed) {
+  if (failed === FAILED.ARCHIVE || failed === FAILED.ENTRY_MISSING || failed === FAILED.ENTRY_FORM) return 'record-structure';
+  if (failed === FAILED.ENTRIES_DISAGREE) return 'record-integrity';
+  if (failed === FAILED.KEY_NOT_TRUSTED) return 'signer-identity';
+  return null;
+}
+
+// Marks the package as rejected at a step, for what failed, and gives that
+// step's note.
+function reject(pkg, step, failed, why) {
   pkg.failedStep = step;
+  pkg.rejectionLayer = layerOf(failed);
   return `step ${step}: ${why}`;
 }
 
@@ -487,16 +526,16 @@ function publicKeyDer(bytes) {
 // 1. Parse ZIP and require all required entries, within the format's
 //    limits.
 function step1(pkg) {
-  if (pkg.bytes.length > MAX_ARCHIVE_BYTES) return reject(pkg, 1, archiveTooLarge(pkg.bytes.length));
+  if (pkg.bytes.length > MAX_ARCHIVE_BYTES) return reject(pkg, 1, FAILED.ARCHIVE, archiveTooLarge(pkg.bytes.length));
   let entries = null;
   try {
     entries = readZip(pkg.bytes, REQUIRED);
   } catch (error) {
-    if (error instanceof Unreadable) return reject(pkg, 1, error.message);
+    if (error instanceof Unreadable) return reject(pkg, 1, FAILED.ARCHIVE, error.message);
     throw error;
   }
   const missing = REQUIRED.filter((name) => !entries.has(name));
-  if (missing.length > 0) return reject(pkg, 1, `required ${missing.length === 1 ? 'entry' : 'entries'} missing: ${missing.join(', ')}`);
+  if (missing.length > 0) return reject(pkg, 1, FAILED.ENTRY_MISSING, `required ${missing.length === 1 ? 'entry' : 'entries'} missing: ${missing.join(', ')}`);
   pkg.entries = entries;
   return null;
 }
@@ -506,7 +545,7 @@ function step1(pkg) {
 //    than 64 objects and arrays.
 function step2(pkg) {
   const bytes = pkg.entries.get('metadata.json');
-  const invalid = (why) => reject(pkg, 2, named(`metadata.json ${why}`, METADATA_INVALID_JSON));
+  const invalid = (why) => reject(pkg, 2, FAILED.ENTRY_FORM, named(`metadata.json ${why}`, METADATA_INVALID_JSON));
   if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) return invalid('starts with a byte order mark');
   let text = null;
   try {
@@ -541,22 +580,22 @@ function step3(pkg) {
   try {
     canonicalMetadata = canonicalJson(pkg.metadata);
   } catch (error) {
-    if (error instanceof NotCanonical) return reject(pkg, 3, named(`metadata.json holds ${error.message}, which the metadata profile does not canonicalize`, METADATA_NOT_CANONICALIZABLE));
+    if (error instanceof NotCanonical) return reject(pkg, 3, FAILED.ENTRY_FORM, named(`metadata.json holds ${error.message}, which the metadata profile does not canonicalize`, METADATA_NOT_CANONICALIZABLE));
     throw error;
   }
   const response = pkg.entries.get('response.txt');
   const canonical = pkg.entries.get('canonical.bin');
   if (canonical.equals(Buffer.concat([response, Buffer.from('\n'), Buffer.from(canonicalMetadata, 'utf8')]))) return null;
   if (canonical.equals(response)) return EARLY_FORM;
-  return reject(pkg, 3, 'canonical.bin is neither response.txt, LF, JCS(metadata.json) nor response.txt alone');
+  return reject(pkg, 3, FAILED.ENTRIES_DISAGREE, 'canonical.bin is neither response.txt, LF, JCS(metadata.json) nor response.txt alone');
 }
 
 // 4. Require SHA-256(canonical.bin) to equal hash.sha256. The entry is hex;
 //    the whitespace around it and the case of its letters are ignored.
 function step4(pkg) {
   const stated = trimmed(pkg.entries.get('hash.sha256').toString('latin1'));
-  if (!/^[0-9a-fA-F]{64}$/.test(stated)) return reject(pkg, 4, 'hash.sha256 is not 64 hexadecimal characters');
-  if (stated.toLowerCase() !== sha256(pkg.entries.get('canonical.bin'))) return reject(pkg, 4, 'SHA-256(canonical.bin) differs from hash.sha256');
+  if (!/^[0-9a-fA-F]{64}$/.test(stated)) return reject(pkg, 4, FAILED.ENTRY_FORM, 'hash.sha256 is not 64 hexadecimal characters');
+  if (stated.toLowerCase() !== sha256(pkg.entries.get('canonical.bin'))) return reject(pkg, 4, FAILED.ENTRIES_DISAGREE, 'SHA-256(canonical.bin) differs from hash.sha256');
   return null;
 }
 
@@ -564,7 +603,7 @@ function step4(pkg) {
 //    SubjectPublicKeyInfo to equal the DER in the trusted signer PEM the
 //    caller supplied (the pin), byte for byte.
 function step5(pkg) {
-  const unreadableKey = (why) => reject(pkg, 5, named(why, RSA_VERIFY_ERROR));
+  const unreadableKey = (why) => reject(pkg, 5, FAILED.ENTRY_FORM, named(why, RSA_VERIFY_ERROR));
   const der = publicKeyDer(pkg.entries.get('public_key.pem'));
   if (der === null) return unreadableKey('public_key.pem is not one PEM block labelled PUBLIC KEY as the format\'s entry table gives it');
   let key = null;
@@ -579,8 +618,8 @@ function step5(pkg) {
   // key written out again must be the same bytes.
   if (!key.export({ type: 'spki', format: 'der' }).equals(der)) return unreadableKey('the DER in public_key.pem is not the encoding of the RSA key it holds');
   const pinned = publicKeyDer(pkg.pin);
-  if (pinned === null) return reject(pkg, 5, 'the pin, the trusted signer key the caller supplied, is not one PEM block labelled PUBLIC KEY, so it matches no key');
-  if (!pinned.equals(der)) return reject(pkg, 5, 'the DER SubjectPublicKeyInfo in public_key.pem differs from the DER in the pin, the trusted signer key the caller supplied');
+  if (pinned === null) return reject(pkg, 5, FAILED.KEY_NOT_TRUSTED, 'the pin, the trusted signer key the caller supplied, is not one PEM block labelled PUBLIC KEY, so it matches no key');
+  if (!pinned.equals(der)) return reject(pkg, 5, FAILED.KEY_NOT_TRUSTED, 'the DER SubjectPublicKeyInfo in public_key.pem differs from the DER in the pin, the trusted signer key the caller supplied');
   pkg.key = key;
   return null;
 }
@@ -597,14 +636,14 @@ function step5(pkg) {
 //    (see the readings above).
 function step6(pkg) {
   const signature = base64Bytes(pkg.entries.get('signature.sig').toString('latin1').replace(BASE64_IGNORED, ''));
-  if (signature === null) return reject(pkg, 6, 'signature.sig is not padded base64 in the standard alphabet once TAB, LF, VT, FF, CR and space are taken out');
+  if (signature === null) return reject(pkg, 6, FAILED.ENTRY_FORM, 'signature.sig is not padded base64 in the standard alphabet once TAB, LF, VT, FF, CR and space are taken out');
   let verified = false;
   try {
     verified = crypto.verify('sha256', pkg.entries.get('canonical.bin'), { key: pkg.key, padding: crypto.constants.RSA_PKCS1_PADDING }, signature);
   } catch {
     verified = false;
   }
-  if (!verified) return reject(pkg, 6, 'signature.sig does not verify over canonical.bin as RSASSA-PKCS1-v1_5 with SHA-256');
+  if (!verified) return reject(pkg, 6, FAILED.ENTRIES_DISAGREE, 'signature.sig does not verify over canonical.bin as RSASSA-PKCS1-v1_5 with SHA-256');
   return null;
 }
 
@@ -614,20 +653,20 @@ const STEPS = Object.freeze([step1, step2, step3, step4, step5, step6]);
 // answer. A step that ends on an error of this program is a failed step:
 // nothing is reported as passing that was not checked.
 function verify(file, bytes, pin) {
-  const pkg = { bytes, pin, entries: null, metadata: null, key: null, failedStep: null };
+  const pkg = { bytes, pin, entries: null, metadata: null, key: null, failedStep: null, rejectionLayer: null };
   const notes = [];
   for (const [index, step] of STEPS.entries()) {
     let note = null;
     try {
       note = step(pkg);
     } catch {
-      note = reject(pkg, index + 1, 'the step ended on an error of this verifier');
+      note = reject(pkg, index + 1, FAILED.OWN_ERROR, 'the step ended on an error of this verifier');
     }
     if (note !== null) notes.push(note);
     if (pkg.failedStep !== null) break;
   }
   notes.push(NOT_RUN);
-  return { file, sha256: sha256(bytes), verdict: pkg.failedStep === null ? PASS : REJECT, firstFailingStep: pkg.failedStep, notes };
+  return { file, sha256: sha256(bytes), verdict: pkg.failedStep === null ? PASS : REJECT, firstFailingStep: pkg.failedStep, rejectionLayer: pkg.rejectionLayer, notes };
 }
 
 // ---- The command line
@@ -684,7 +723,9 @@ if (asked === null) {
       bytes = readFile(asked.file, MAX_ARCHIVE_BYTES);
     } catch (error) {
       const why = error instanceof TooLarge ? `${archiveTooLarge(error.size)}; it was not read` : `the package cannot be read (${reasonOf(error)})`;
-      answer = { file: asked.file, sha256: null, verdict: REJECT, firstFailingStep: 1, notes: [`step 1: ${why}`, NOT_RUN] };
+      const unread = { failedStep: null, rejectionLayer: null };
+      const note = reject(unread, 1, FAILED.ARCHIVE, why);
+      answer = { file: asked.file, sha256: null, verdict: REJECT, firstFailingStep: unread.failedStep, rejectionLayer: unread.rejectionLayer, notes: [note, NOT_RUN] };
     }
     if (bytes !== null) answer = verify(asked.file, bytes, pin);
     process.stdout.write(`${JSON.stringify(answer)}\n`);

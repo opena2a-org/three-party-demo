@@ -66,8 +66,8 @@ async function checkedThroughTheRoute(run, records) {
   assert.equal(body.pinSha256, manifest.signerSha256);
   assert.deepEqual([body.network, body.networkDenied], [here.network, here.networkDenied]);
   if (HERE.method !== null) assert.equal(body.network, NETWORK_OF[HERE.method]);
-  assert.deepEqual(body.records, manifest.records.map((record) => ({ file: record.file, sha256: record.sha256, verdict: 'pass-1-6', firstFailingStep: null, notes: [NOT_RUN] })));
-  assert.deepEqual(body.tampered, manifest.tampered.map((copy) => ({ file: copy.file, sha256: copy.sha256, verdict: 'reject', firstFailingStep: 3, notes: [STEP_3, NOT_RUN] })));
+  assert.deepEqual(body.records, manifest.records.map((record) => ({ file: record.file, sha256: record.sha256, verdict: 'pass-1-6', firstFailingStep: null, rejectionLayer: null, notes: [NOT_RUN] })));
+  assert.deepEqual(body.tampered, manifest.tampered.map((copy) => ({ file: copy.file, sha256: copy.sha256, verdict: 'reject', firstFailingStep: 3, rejectionLayer: 'record-integrity', notes: [STEP_3, NOT_RUN] })));
   assert.deepEqual(body.summary, { pass: records, reject: 1, expectedRejects: 1 });
 
   // No exit status of 2, no line of a build with no verifier, and none of
@@ -131,7 +131,7 @@ test('through the API, a check that wrote no result returns its exit status, its
   assert.equal(body.lines.length, 4);
   assert.deepEqual(body.notes, [...here.notes, 'the verifier requires the key inside each record to equal the pin, and this run has none, so nothing was checked and nothing was written']);
   for (const absent of ['summary', 'records', 'tampered', 'verifier']) assert.equal(Object.hasOwn(body, absent), false, absent);
-  assert.doesNotMatch(answer.text, /"verdict"|pass-1-6|"firstFailingStep"|expectedRejects/);
+  assert.doesNotMatch(answer.text, /"verdict"|pass-1-6|"firstFailingStep"|"rejectionLayer"|expectedRejects/);
   assert.deepEqual(walkFiles(runDir), filesBefore, 'nothing was written');
 });
 
