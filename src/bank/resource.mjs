@@ -8,6 +8,10 @@
 // consent check runs. They can refuse a request the consent would allow,
 // and they never allow one the consent refuses. A refusal names its OAuth
 // error in WWW-Authenticate, and its reason goes to mission.decisions.
+//
+// A handler started with requireMission serves Mission-bound tokens only
+// (Section 9.1.1 item 5 of the draft mission.mjs cites): a token with no
+// mission member is refused as an invalid token, before the consent check.
 
 import { bearer, readJson, sendJson } from '../http.mjs';
 import { decideMissionRequest } from './mission.mjs';
@@ -15,7 +19,9 @@ import { centsToDecimal, parseCents } from './money.mjs';
 
 // mission, when given: { issuer, resource, missions, decisions }, the
 // configuration decideMissionRequest reads, and an array for the records.
-export function resourceHandler(bank, tokens, mission = null) {
+// requireMission is off unless the caller turns it on. With it off, a token
+// with no mission member is decided by the consent check alone.
+export function resourceHandler(bank, tokens, mission = null, { requireMission = false } = {}) {
   return async (req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
     try {
@@ -66,6 +72,19 @@ export function resourceHandler(bank, tokens, mission = null) {
           sendJson(res, m.status, { status: 'refused' });
           return;
         }
+      } else if (requireMission) {
+        mission?.decisions?.push({
+          time: bank.iso(),
+          missionId: null,
+          tokenJti: token.jti ?? null,
+          kind: operation.kind,
+          decision: 'refused',
+          category: 'NOT_MISSION_BOUND',
+          reason: 'the token carries no mission member',
+        });
+        res.setHeader('WWW-Authenticate', 'Bearer error="invalid_token"');
+        sendJson(res, 401, { status: 'refused' });
+        return;
       }
       const r = bank.actUnderConsent({ consentId: token.scope, tokenSub: token.sub, tokenJti: token.jti, operation });
       if (r.decision.decision !== 'allowed') {
