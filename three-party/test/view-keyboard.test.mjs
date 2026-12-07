@@ -265,7 +265,7 @@ test('the run control: Space on it runs the scene, and a scene the server has no
   const view = await openView(browser, { server: { labels: file } });
   const { page } = view;
   try {
-    assert.equal(await page.evaluate(() => document.querySelectorAll('.scene').length), 4, 'a scene the served map marks available is listed');
+    assert.equal(await page.evaluate(() => document.querySelectorAll('.scene').length), 5, 'a scene the served map marks available is listed');
     await page.click('.scene[data-kind="tampered"]');
     await page.keyboard.press('r');
     await page.waitForFunction(() => !document.getElementById('run-error').hidden);

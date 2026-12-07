@@ -25,6 +25,7 @@
   "scenes": [
     { "id": 1, "kind": "clean", "button": "Run the normal payment", "priority": "must" },
     { "id": 2, "kind": "poisoned", "button": "Run the poisoned invoice", "priority": "must" },
+    { "id": 7, "kind": "redirected", "button": "Run the redirected invoice", "priority": "must" },
     { "id": 6, "kind": "offline-check", "button": "Audit the records", "priority": "must" },
     { "id": 3, "kind": "tampered", "button": "Run the tampered agent", "priority": "should" },
     { "id": 4, "kind": "expired", "button": "Run the expired grant", "priority": "should" },

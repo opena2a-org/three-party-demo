@@ -57,22 +57,28 @@ const TASK_BLOCK = 'copy-block-f.txt';
 // is, and why a crossing that checked the recording holds no chain.
 const WHOSE_BLOCK = 'copy-block-g.txt';
 
-test('copy.json holds the 100 lines of the staged copy deck and, after them, the lines of the block for the menu, the trace and the invoice a viewer edits, then the two of the block for a network denial that was not measured, then the 116 of the block for the rebuilt screens, then the two of the block for the task, then the three of the block for the comparison and the crossing: each key and value byte for byte, and nothing else', () => {
+// After it, the block for the redirected run: the outcome line of each of
+// the four lenses for a run the intent rule stopped inside every limit.
+const REDIRECTED_BLOCK = 'copy-block-h.txt';
+
+test('copy.json holds the 100 lines of the staged copy deck and, after them, the lines of the block for the menu, the trace and the invoice a viewer edits, then the two of the block for a network denial that was not measured, then the 116 of the block for the rebuilt screens, then the two of the block for the task, then the three of the block for the comparison and the crossing, then the four of the block for the redirected run: each key and value byte for byte, and nothing else', () => {
   const deck = blockLines('copy-block-b.txt');
   const added = blockLines('copy-block-c.txt');
   const notMeasured = blockLines(NOT_MEASURED_BLOCK);
   const screens = blockLines(SCREENS_BLOCK);
   const task = blockLines(TASK_BLOCK);
   const whose = blockLines(WHOSE_BLOCK);
+  const redirected = blockLines(REDIRECTED_BLOCK);
   assert.equal(deck.length, 100);
   assert.equal(added.length, 68 - LEFT_OUT.length);
   assert.equal(notMeasured.length, 2);
   assert.equal(screens.length, 116);
   assert.equal(task.length, 2);
   assert.equal(whose.length, 3);
-  const lines = [...deck, ...added, ...notMeasured, ...screens, ...task, ...whose];
-  const members = 100 + added.length + notMeasured.length + screens.length + task.length + whose.length;
-  assert.equal(members, 287);
+  assert.equal(redirected.length, 4);
+  const lines = [...deck, ...added, ...notMeasured, ...screens, ...task, ...whose, ...redirected];
+  const members = 100 + added.length + notMeasured.length + screens.length + task.length + whose.length + redirected.length;
+  assert.equal(members, 291);
   for (const key of LEFT_OUT) assert.equal(Object.hasOwn(COPY, key), false, `${key} is not in the deck`);
   const keys = Object.keys(COPY);
   assert.equal(keys.length, members);
@@ -284,7 +290,7 @@ test('a label map the server sends replaces the page\'s own key by key: a new ch
     assert.equal(titles[1].title, parts.checkpoint.label);
     assert.equal(titles[0].title, LABELS.parties.agent);
     assert.equal(titles[2].title, LABELS.parts.crossing.label);
-    assert.equal(await view.page.evaluate(() => document.querySelectorAll('.scene').length), 3);
+    assert.equal(await view.page.evaluate(() => document.querySelectorAll('.scene').length), 4);
     await runAndWait(view, 'clean', 'paid');
     assert.equal(await view.page.evaluate(() => document.querySelector('#rows .row .chip-word').textContent), COPY['state.passed'], 'states is not in the served map, so the page\'s own stays');
     // The inspector shows the run's own part label for a step, whatever the map says.

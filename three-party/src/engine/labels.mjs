@@ -14,10 +14,12 @@ import { partFields } from './label-map.mjs';
 
 export const LABELS = Object.freeze({
   // Text mode header. The poisoned line follows the title on a poisoned
-  // run. {paceSeconds} is the run's own value.
+  // run, and the redirected line on a redirected run, in the place of the
+  // state's poisonedLine. {paceSeconds} is the run's own value.
   header: Object.freeze({
     title: 'Three parts, one payment',
     poisonedLine: 'The poisoned invoice is modeled on what OpenA2A honeypots saw; no captured traffic is replayed.',
+    redirectedLine: 'The hidden line of the redirected invoice is written for this demo; no captured traffic is replayed.',
     mockLine: "The supplier's bank is a mock bank on this computer, and the payments agent is scripted.",
     paceLine: 'Times in UTC. Paced for viewing: at least {paceSeconds} seconds per step.',
   }),
@@ -75,6 +77,9 @@ export const LABELS = Object.freeze({
     noDeclaredIntent: 'no declared intent for this call',
     // The poisoned invoice: a secret asked for and the payee changed.
     reasonSecretAndPayee: 'The credential and the grant were valid, but the agent asked for a secret and changed the payee, which its declared intent does not allow.',
+    // The redirected invoice: one payment call that differs in its payee
+    // alone, to an account and for an amount the run's grant allows.
+    reasonPayeeInsideGrant: "The credential and the grant were valid, and the called account and amount were inside the grant, but the payee was still not the invoice's, which its declared intent does not allow.",
     // Any other mismatch, with what differed.
     reasonOther: 'The credential and the grant were valid, but a tool call did not equal the declared intent: {what}.',
     resolverAsked: "the resolver the bank's broker is built with, which refuses every name",

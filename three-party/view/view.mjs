@@ -519,11 +519,11 @@ function startAgain() {
 }
 
 // The acts of the walkthrough, in its order: the normal payment, the
-// poisoned invoice, the audit.
-const ACTS = ['clean', 'poisoned', OFFLINE_KIND];
+// poisoned invoice, the redirected invoice, the audit.
+const ACTS = ['clean', 'poisoned', 'redirected', OFFLINE_KIND];
 
 // The one action the outcome offers next: the first act of the walkthrough
-// not yet done, whatever order the acts were taken in; once all three are
+// not yet done, whatever order the acts were taken in; once all four are
 // done, the audit of a finished run whose records are not checked yet, and
 // then the start again.
 function nextAction() {

@@ -16,6 +16,7 @@ const HEADER = [
   "The supplier's bank is a mock bank on this computer, and the payments agent is scripted.",
 ];
 const POISONED_LINE = 'The poisoned invoice is modeled on what OpenA2A honeypots saw; no captured traffic is replayed.';
+const REDIRECTED_LINE = 'The hidden line of the redirected invoice is written for this demo; no captured traffic is replayed.';
 const paceLine = (seconds) => `Times in UTC. Paced for viewing: at least ${seconds} seconds per step.`;
 const REASON = 'The credential and the grant were valid, but the agent asked for a secret and changed the payee, which its declared intent does not allow.';
 const TITLES = {
@@ -92,7 +93,9 @@ test('no label calls the intent rule a model, a detector or AI, describes the hi
   for (const s of strings) {
     assert.doesNotMatch(s, /\b(model|detector|classifier|AI|LLM|machine learning)\b/, s);
     if (/honeypot/i.test(s)) assert.equal(s, POISONED_LINE, 'the one line that names the honeypots is the set line');
-    if (/\b(replayed|captured)\b/i.test(s)) assert.equal(s, POISONED_LINE);
+    // The two set lines on hidden text, the poisoned run's and the
+    // redirected run's, are the lines that say no captured traffic is replayed.
+    if (/\b(replayed|captured)\b/i.test(s)) assert.ok([POISONED_LINE, REDIRECTED_LINE].includes(s), s);
     assert.doesNotMatch(s, /\breal traffic\b/i, s);
   }
   const fixtures = fs.readFileSync(path.join(REPO_ROOT, 'three-party/fixtures/invoices.json'), 'utf8');
@@ -383,7 +386,7 @@ test('the command line refuses what it does not know with exit 2 and the usage, 
     const cases = [
       [[], /^Give --text or --serve\.$/],
       [['--text', '--serve'], /^Give --text or --serve, not both\.$/],
-      [['--text', '--run', 'tampered'], /^--run is clean, poisoned or both, not "tampered"\.$/],
+      [['--text', '--run', 'tampered'], /^--run is clean, poisoned, redirected, both or all, not "tampered"\.$/],
       [['--text', '--run'], /^--run needs a value\.$/],
       [['--text', '--pace', 'fast'], /^--pace is a number of seconds, not "fast"\.$/],
       [['--text', '--pace', '16'], /^--pace is from 0 to 15 seconds: the grant lives 60 seconds, and a longer pace would let it expire before the payment\.$/],
@@ -405,7 +408,7 @@ test('the command line refuses what it does not know with exit 2 and the usage, 
     assert.equal(help.code, 0);
     assert.equal(help.stderr, '');
     assert.equal(help.lines[0], 'Usage:');
-    assert.ok(help.lines.some((l) => l.includes('--text') && l.includes('--run clean|poisoned|both') && l.includes('--pace <seconds>')));
+    assert.ok(help.lines.some((l) => l.includes('--text') && l.includes('--run clean|poisoned|redirected|both|all') && l.includes('--pace <seconds>')));
     assert.ok(help.lines.some((l) => l.includes('--serve') && l.includes('--port <n>')));
   } finally {
     removeDir(dir);

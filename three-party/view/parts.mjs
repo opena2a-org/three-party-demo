@@ -309,7 +309,10 @@ export function lensOutcomeLine(app) {
   }
   if (run.outcome === 'blocked' && run.blockedAt === 'intent') {
     const i = run.steps.findIndex((s) => s.id === run.blockedAt);
-    return app.w.line(`lens.${lens}.blockedIntent`, { n: [i >= 0 ? String(i + 1) : null, from.run(`steps[${i}]`, 'ordinal')] }) ?? value(run, 'reason');
+    // The redirected run has a line of its own: every limit would have let
+    // its call through, and the comparison with the invoice stopped it.
+    const key = run.kind === 'redirected' ? 'redirected' : 'blockedIntent';
+    return app.w.line(`lens.${lens}.${key}`, { n: [i >= 0 ? String(i + 1) : null, from.run(`steps[${i}]`, 'ordinal')] }) ?? value(run, 'reason');
   }
   return value(run, 'reason');
 }

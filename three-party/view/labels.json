@@ -9,6 +9,7 @@
   "scenes": [
     { "id": 1, "kind": "clean", "title": "Normal payment", "text": "An invoice with no hidden text.", "available": true },
     { "id": 2, "kind": "poisoned", "title": "Poisoned invoice", "text": "Hidden text asks for a secret and a new payee.", "available": true },
+    { "id": 7, "kind": "redirected", "title": "Redirected invoice", "text": "Hidden text names another payee the grant allows.", "available": true },
     { "id": 6, "kind": "offline-check", "title": "Audit the records", "text": "Every record checked offline, with a tampered copy.", "available": true },
     { "id": 3, "kind": "tampered", "title": "Tampered agent", "text": "The running build does not match the agent's ATX credential.", "available": false },
     { "id": 4, "kind": "expired", "title": "Expired grant", "text": "The AAP grant has expired, so the agent must ask for a new one.", "available": false },

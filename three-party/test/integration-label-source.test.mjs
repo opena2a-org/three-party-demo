@@ -23,7 +23,7 @@ const sha256 = (file) => crypto.createHash('sha256').update(fs.readFileSync(file
 
 // The label map, by the SHA-256 of the file as it stands here: a change of a
 // label, a stand-in note or a party role is a deliberate edit of this line too.
-const STAGED_LABEL_MAP = '78af376b86cdc24d208c77b4a8633f3f6d353ec7e8f34840e722d76ac40fc998';
+const STAGED_LABEL_MAP = 'eb01f3a61c7f4a9a5e2b6cbb963c65b13430d99e49e963b30d7c404f4ee6819d';
 const V1_LABELS = [j('Ou', 'rs'), j('Crossing (stand-in ', 'for AI2II)'), j('Record (our writer, ', 'his format)')];
 
 // A file is text unless a NUL byte sits in its leading 8000 bytes, the rule

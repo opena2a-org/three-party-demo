@@ -12,8 +12,8 @@ import { clockDigits } from './store.mjs';
 
 const NOTHING = 'nothing';
 
-// The header of one run: three lines, and the poisoned line after the
-// title on a poisoned run.
+// The header of one run: three lines, and the state's poisonedLine after the
+// title on a run whose invoice has hidden text (poisoned, redirected).
 export function headerLines(state) {
   const h = LABELS.header;
   const lines = [h.title];
