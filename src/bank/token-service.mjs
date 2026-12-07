@@ -3,6 +3,11 @@
 // in verifier.mjs, once per jti, and then issues a random, single
 // use access token for the bank's payment API. The access token never leaves
 // the bank: the broker uses it on the agent's behalf.
+//
+// A service that is told the Mission of a token binds the token to it: what
+// redeem returns then carries iss, mission and authorization_details beside
+// aud. The access token stays an opaque reference, and nothing of the Mission
+// is written into it or into the answer of the exchange.
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -24,9 +29,30 @@ function decodePayload(token) {
   }
 }
 
+// The members a token bound to a Mission record carries beside its own: the
+// Mission issuer as iss, the Mission's id and issuer, and the entries of its
+// Authority Set for this audience. All of them are read from one copy of the
+// record, made at issue, so a later change of the record changes no token.
+function missionMembers(record, audience) {
+  if (record === null || record === undefined) return null;
+  const state = structuredClone(record);
+  const entries = Array.isArray(state.authority_set) ? state.authority_set : [];
+  return {
+    iss: state.issuer,
+    mission: { id: state.id, issuer: state.issuer },
+    authorization_details: entries.filter((e) => e !== null && typeof e === 'object' && e.resource === audience),
+  };
+}
+
 export class TokenService {
   // onIssue, when given, is called with every access token this service issues.
-  constructor({ key, audience, verifyPath, workDir, verifierEnv, jtiFile, now = () => Date.now(), onIssue = null }) {
+  // missionFor, when given, is called at issue with { jti, sub, scope, aud } of
+  // the token and returns the Mission record the token is bound to, or null
+  // for a token that is bound to none. The service reads no record of the
+  // bank itself: the code that starts it tells it the Mission this way. It
+  // does not decide the Mission's state, which is the payment API's to
+  // decide on each request.
+  constructor({ key, audience, verifyPath, workDir, verifierEnv, jtiFile, now = () => Date.now(), onIssue = null, missionFor = null }) {
     this.key = key; // { kid, publicJwk }: the current run's broker key, and no other
     this.audience = audience;
     this.verifyPath = verifyPath;
@@ -35,6 +61,7 @@ export class TokenService {
     this.jtiFile = jtiFile;
     this.now = now;
     this.onIssue = onIssue;
+    this.missionFor = missionFor;
     this.issued = new Map();
     this.exchanges = [];
     // The jti store is a file, read back at start, so a replay is refused
@@ -89,8 +116,9 @@ export class TokenService {
       this.record({ ...base, accepted: false, code: 'audience or scope' });
       return null;
     }
+    const bound = this.missionFor ? missionMembers(this.missionFor({ ...base }), this.audience) : null;
     const accessToken = crypto.randomBytes(32).toString('hex');
-    this.issued.set(accessToken, { ...base, exp: nowSeconds + ACCESS_TTL_SECONDS });
+    this.issued.set(accessToken, { ...base, ...bound, exp: nowSeconds + ACCESS_TTL_SECONDS });
     if (this.onIssue) this.onIssue(accessToken);
     this.record({ ...base, accepted: true, code: 'issued', claims });
     return { access_token: accessToken, token_type: 'Bearer', expires_in: ACCESS_TTL_SECONDS, issued_token_type: ACCESS_TYPE };
