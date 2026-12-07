@@ -123,7 +123,7 @@ test('a run directory is made once per run id, with its actions and hops directo
     assert.equal(made.runId, 'clean-20261115T120007Z');
     assert.equal(made.runDir, path.join(dir, 'nested', 'runs', made.runId));
     assert.deepEqual(fs.readdirSync(made.runDir).sort(), ['actions', 'hops']);
-    await assert.rejects(createRunDir({ runsDir: dir, kind: 'tampered', clock: () => at }), /clean or poisoned/);
+    await assert.rejects(createRunDir({ runsDir: dir, kind: 'tampered', clock: () => at }), /clean, poisoned or redirected/);
     assert.deepEqual(fs.readdirSync(dir), ['nested']);
   } finally {
     removeDir(dir);

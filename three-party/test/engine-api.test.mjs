@@ -270,7 +270,7 @@ test('nothing the API serves for a run holds the access token value the bank iss
 test('the API refuses what it does not know: a kind, a body that is not JSON, a method, a run id, a path', async () => {
   const kind = await post('/api/runs', { kind: 'tampered' });
   assert.equal(kind.status, 400);
-  assert.deepEqual(kind.json(), { error: 'kind must be clean or poisoned' });
+  assert.deepEqual(kind.json(), { error: 'kind must be clean, poisoned or redirected' });
   assert.equal((await post('/api/runs', {})).status, 400);
   assert.equal((await post('/api/runs', '{"kind":', { 'Content-Type': 'application/json' })).status, 400);
   const large = await post('/api/runs', JSON.stringify({ kind: 'clean', filler: 'x'.repeat(8192) }));

@@ -4,7 +4,7 @@
 //   node three-party/bin/start.mjs
 //       starts the demo: the screens and the run API on 127.0.0.1, and
 //       prints the address to open in a browser
-//   node three-party/bin/start.mjs --text [--run clean|poisoned|both] [--offline-check] [--pace <seconds>]
+//   node three-party/bin/start.mjs --text [--run clean|poisoned|redirected|both|all] [--offline-check] [--pace <seconds>]
 //       runs in this terminal and prints one line per step as it happens
 //   node three-party/bin/start.mjs --serve [--port <n>] [--pace <seconds>]
 //       starts the same listener with options, and prints one line
@@ -18,18 +18,28 @@ import path from 'node:path';
 const USAGE = [
   'Usage:',
   '  node three-party/bin/start.mjs',
-  '  node three-party/bin/start.mjs --text [--run clean|poisoned|both] [--offline-check] [--pace <seconds>] [--runs-dir <dir>]',
+  '  node three-party/bin/start.mjs --text [--run clean|poisoned|redirected|both|all] [--offline-check] [--pace <seconds>] [--runs-dir <dir>]',
   '  node three-party/bin/start.mjs --serve [--port <n>] [--pace <seconds>] [--runs-dir <dir>]',
   '',
   '  (no option)      start the demo: the screens and the run API on 127.0.0.1 (port 7390, or the next free port)',
   '  --text           run in this terminal, one line per step as it happens',
-  '  --run            which run: clean, poisoned or both (default both, clean then poisoned)',
+  '  --run            which run: clean, poisoned, redirected, both or all (default both, clean then poisoned;',
+  '                   all is clean, poisoned, then redirected)',
   '  --offline-check  with --text: after each run, run the offline check and print what it returned',
   '  --serve          start the same listener as with no option, with the options below; it prints one line',
   '  --port           the port for --serve; the demo stops if it is in use',
   '  --pace           seconds to wait after each step, 0 to 15 (default 8)',
   '  --runs-dir       where run directories are written (default three-party/runs)',
 ];
+
+// The runs each value of --run makes, in order.
+const RUN_CHOICES = Object.freeze({
+  clean: ['clean'],
+  poisoned: ['poisoned'],
+  redirected: ['redirected'],
+  both: ['clean', 'poisoned'],
+  all: ['clean', 'poisoned', 'redirected'],
+});
 
 const MIN_NODE = [22, 12, 0];
 
@@ -70,7 +80,7 @@ function parseArgs(argv) {
     } else if (a === '--run') {
       opts.run = value(i, a);
       i += 1;
-      if (!['clean', 'poisoned', 'both'].includes(opts.run)) usageError(`--run is clean, poisoned or both, not ${JSON.stringify(opts.run)}.`);
+      if (!Object.hasOwn(RUN_CHOICES, opts.run)) usageError(`--run is clean, poisoned, redirected, both or all, not ${JSON.stringify(opts.run)}.`);
     } else if (a === '--offline-check') {
       opts.offlineCheck = true;
     } else if (a === '--pace') {
@@ -112,7 +122,7 @@ async function textMode(opts) {
   const { EXPECTED, startRun } = await import('../src/engine/run.mjs');
   const { LABELS, fill } = await import('../src/engine/labels.mjs');
   const { headerLines, offlineCheckLines, outcomeLine, runDirectoryLine, stepLine } = await import('../src/engine/text.mjs');
-  const kinds = opts.run === 'both' ? ['clean', 'poisoned'] : [opts.run];
+  const kinds = RUN_CHOICES[opts.run];
   let failed = false;
   let live = null;
   // Ctrl+C: the run in progress is stopped and writes its final state, its

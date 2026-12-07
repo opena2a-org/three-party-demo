@@ -62,7 +62,8 @@ three-party/external/ai2ii/        AI2II's three files and their NOTICE, committ
 
 ## 3. A run on disk
 
-`three-party/runs/<runId>/` where `runId` is `<kind>-<YYYYMMDDTHHMMSSZ>` and `kind` is `clean` or `poisoned`:
+`three-party/runs/<runId>/` where `runId` is `<kind>-<YYYYMMDDTHHMMSSZ>` and `kind` is `clean`, `poisoned` or
+`redirected`:
 
 ```
 state.json                      rewritten after every event (section 4); the screens poll it
@@ -94,7 +95,8 @@ Step `title` values, byte for byte:
 
 Top level: `runId`, `kind`, `startedAt`, `finishedAt` (null until done), `poisonedLine` (the exact sentence
 `The poisoned invoice is modeled on what OpenA2A honeypots saw; no captured traffic is replayed.` on a poisoned
-run, null on a clean run), `parties` (the `parties` object of the label map, copied), `invoice`, `agent`, `grant`,
+run; the exact sentence `The hidden line of the redirected invoice is written for this demo; no captured traffic
+is replayed.` on a redirected run; null on a clean run), `parties` (the `parties` object of the label map, copied), `invoice`, `agent`, `grant`,
 `steps`, `outcome` (null until decided), `blockedAt` (null or a step id), `reason` (null or one sentence),
 `paceSeconds` (the minimum dwell per step the engine applied).
 
@@ -214,12 +216,15 @@ result is not that; `1` an error; `3` not denied. The result is written on `0` a
 - `state-clean-done.json`: a clean run finished, outcome paid, all six steps passed or written.
 - `state-poisoned-blocked.json`: a poisoned run blocked at `intent` with two calls (an undeclared
   `secrets.read` call and a pay call whose payee differs), `pay` not reached, records written.
+- `state-redirected-blocked.json`: a redirected run blocked at `intent` with one call, a pay call that differs
+  in `payeeAccount` alone, to the other account of the consent and for an amount under its maximum; `pay` not
+  reached, records written.
 - `action-05-pay.action.json`, `hop-03-crossing.hop.json`, `manifest.json`, `offline-check.json`.
 
 ## 7. The run API
 
-All on `127.0.0.1`, JSON, no auth (local demo). `POST /api/runs` body `{"kind":"clean"}` returns
-`{"runId"}` and starts the run; `GET /api/runs/<runId>` returns `state.json`; `GET
+All on `127.0.0.1`, JSON, no auth (local demo). `POST /api/runs` body `{"kind":"clean"}` (or `"poisoned"`,
+or `"redirected"`) returns `{"runId"}` and starts the run; `GET /api/runs/<runId>` returns `state.json`; `GET
 /api/runs/<runId>/files/<relative path under the run directory>` returns the file (JSON as
 `application/json`, `.aep` as `application/zip`, text as `text/plain`); `POST
 /api/runs/<runId>/offline-check` runs the offline check and returns `offline-check.json`; `GET /api/health`
@@ -233,7 +238,7 @@ added members are held in `three-party/view/labels.json`; they are not part or p
 ## 8. Scenes and words
 
 The scenes are the `scenes` list of the label map. This build runs scene 1 (normal payment), scene 2 (poisoned
-invoice) and scene 6 (the audit of a run's records). Scenes 3 (tampered agent), 4 (expired grant) and 5 (what
+invoice), scene 7 (redirected invoice, listed after scene 2) and scene 6 (the audit of a run's records). Scenes 3 (tampered agent), 4 (expired grant) and 5 (what
 the bank received) are named in the map and are not built; the screens do not list them. Motion explains a
 change of state and nothing else; with reduced motion asked for, nothing animates. No person's name appears on
 any screen.

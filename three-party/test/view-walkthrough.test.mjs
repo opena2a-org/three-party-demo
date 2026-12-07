@@ -1,6 +1,6 @@
 // The walkthrough a viewer is led through. The menu chooses and the run
 // controls run. The outcome offers the first act not yet done, in whatever
-// order the acts were taken, and the start again only once all three are
+// order the acts were taken, and the start again only once all four are
 // done. Every screen has one primary action. The step controls stand only
 // where there are steps to move through. The run's own facts read in plain
 // words in Story and under the run's field names in Inspect. Below 1200 px
@@ -31,6 +31,9 @@ const now = (page) => page.evaluate(() => {
 });
 const settleFor = (page, ms = 500) => new Promise((resolve) => { setTimeout(resolve, ms); });
 const audited = (page) => page.waitForFunction(() => document.body.dataset.tab === 'records' && document.querySelector('#records-tab [data-verdict-for] .verdict') !== null);
+// The outcome's action reads `next`: a run that follows another run with the
+// same outcome is told from it by the action its own outcome offers.
+const offers = (page, next) => page.waitForFunction((n) => document.querySelector('#outcome-end #next-action')?.dataset.next === n, next, { timeout: 20000 });
 
 test('a click, Enter or Space on an item of the menu chooses it and starts nothing; the R key and the run control run the item chosen', async () => {
   const view = await openView(browser);
@@ -65,7 +68,7 @@ test('a click, Enter or Space on an item of the menu chooses it and starts nothi
   }
 });
 
-test('the outcome offers the first act not yet done: after the poisoned invoice first, the normal payment; then the audit; then, all three done, the start again; one primary action on each screen, the audit\'s own on the Records tab', async () => {
+test('the outcome offers the first act not yet done: after the poisoned invoice first, the normal payment; then the redirected invoice; then the audit; then, all four done, the start again; one primary action on each screen, the audit\'s own on the Records tab', async () => {
   const view = await openView(browser);
   const { page } = view;
   try {
@@ -93,14 +96,21 @@ test('the outcome offers the first act not yet done: after the poisoned invoice 
     await runIs(page, 'paid');
     await view.settle();
     seen = await now(page);
-    assert.equal(seen.next, 'audit', 'both runs done: the audit');
+    assert.equal(seen.next, 'redirected', 'two runs done: the redirected invoice');
     await one('the payment');
+    await page.click('#next-action');
+    await offers(page, 'audit');
+    await runIs(page, 'blocked');
+    await view.settle();
+    seen = await now(page);
+    assert.equal(seen.next, 'audit', 'the three runs done: the audit');
+    await one('the redirected invoice');
     await page.click('#next-action');
     await audited(page);
     await view.settle();
     seen = await now(page);
-    assert.equal(seen.next, 'start-again', 'all three done: the start again');
-    assert.deepEqual(seen.done.sort(), ['clean', 'offline-check', 'poisoned']);
+    assert.equal(seen.next, 'start-again', 'all four done: the start again');
+    assert.deepEqual(seen.done.sort(), ['clean', 'offline-check', 'poisoned', 'redirected']);
     assert.equal(seen.stepControls, false, 'no step to move through on the audit');
     await one('the audit');
     await page.click('#next-action');
@@ -115,7 +125,7 @@ test('the outcome offers the first act not yet done: after the poisoned invoice 
   }
 });
 
-test('after the normal payment and its audit the outcome offers the poisoned invoice, not the start again; after the poisoned invoice, the audit of its records comes before the start again', async () => {
+test('after the normal payment and its audit the outcome offers the poisoned invoice, not the start again; after the poisoned invoice, the redirected invoice; after it, the audit of its records comes before the start again', async () => {
   const view = await openView(browser);
   const { page } = view;
   try {
@@ -129,16 +139,23 @@ test('after the normal payment and its audit the outcome offers the poisoned inv
     const seen = await now(page);
     assert.equal(seen.next, 'poisoned', 'one run not yet done');
     assert.equal(seen.primaries.length, 1);
-    // The poisoned invoice next. Its records are not checked yet, so the
-    // audit comes before the start again, although an audit was done before.
+    // The poisoned invoice next, then the redirected invoice, the one run
+    // not yet done.
     await page.click('#next-action');
+    await runIs(page, 'blocked');
+    await view.settle();
+    assert.equal((await now(page)).next, 'redirected', 'one run not yet done: the redirected invoice');
+    // Its records are not checked yet, so the audit comes before the start
+    // again, although an audit was done before.
+    await page.click('#next-action');
+    await offers(page, 'audit');
     await runIs(page, 'blocked');
     await view.settle();
     assert.equal((await now(page)).next, 'audit', 'a finished run whose records are not checked yet: the audit');
     await page.click('#next-action');
     await audited(page);
     await view.settle();
-    assert.equal((await now(page)).next, 'start-again', 'both runs done and this run audited: the start again');
+    assert.equal((await now(page)).next, 'start-again', 'the three runs done and this run audited: the start again');
     assert.deepEqual(view.errors, []);
   } finally {
     await view.close();

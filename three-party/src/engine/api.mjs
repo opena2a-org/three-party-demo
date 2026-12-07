@@ -5,7 +5,7 @@
 // hostAndOriginAllowed), so another web page open in the same browser cannot
 // start a run or read one.
 //
-//   POST /api/runs                         {"kind":"clean"|"poisoned"} -> {"runId"}
+//   POST /api/runs                         {"kind":"clean"|"poisoned"|"redirected"} -> {"runId"}
 //   GET  /api/runs/<runId>                 state.json
 //   GET  /api/runs/<runId>/files/<path>    a file of the run directory
 //   POST /api/runs/<runId>/offline-check   offline-check.json when the offline
@@ -179,7 +179,7 @@ export async function startApi({ port = null, runsDir = DEFAULT_RUNS_DIR, paceSe
         return sendJson(res, 400, { error: 'the body is not JSON' });
       }
       const kind = body?.kind;
-      if (!RUN_KINDS.includes(kind)) return sendJson(res, 400, { error: 'kind must be clean or poisoned' });
+      if (!RUN_KINDS.includes(kind)) return sendJson(res, 400, { error: 'kind must be clean, poisoned or redirected' });
       if (active.size >= MAX_ACTIVE_RUNS) return sendJson(res, 429, { error: 'too many runs in progress' });
       const run = await startRun({ ...runOptions, kind, paceSeconds, runsDir });
       active.set(run.runId, run);

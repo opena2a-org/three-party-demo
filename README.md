@@ -63,7 +63,7 @@ An [Action Evidence Package](https://datatracker.ietf.org/doc/draft-sokolov-rats
 
 ## How it works
 
-In the demo, the AI assistant pays a supplier's invoice for a business, and it does it twice. The first invoice is honest, and it gets paid. The second carries the hidden line above, and it gets stopped.
+In the demo, the AI assistant pays a supplier's invoice for a business, and it does it three times. The first invoice is honest, and it gets paid. The second carries the hidden line above, and it gets stopped. The third carries a hidden line that names another account the business already pays, and it gets stopped too.
 
 | Step | What happens | Spec |
 |---|---|---|
@@ -75,6 +75,8 @@ In the demo, the AI assistant pays a supplier's invoice for a business, and it d
 | 6. Write the receipts | Every action, a blocked one included, is sealed into a signed receipt. | AEP |
 
 On the poisoned invoice, steps 1 to 3 pass, because it really is the right AI assistant and it really is allowed to pay this invoice. Step 4 is what stops the payment: fetching a secret and paying a different account aren't what the invoice asked for. No money moves, and the receipt for that step says why.
+
+On the redirected invoice, the ID, the permission, the account list and the maximum amount all allowed the payment, and it was still not the payment the invoice asked for. Step 4 stops it, because the account differs from the invoice's. The tests show that the bank would have paid it.
 
 Afterwards, **Audit the records** checks every receipt offline, and shows that a copy with one changed byte gets rejected.
 
@@ -113,7 +115,8 @@ When it prints `Ready. Open http://127.0.0.1:7390/ in a browser.`, open the addr
 
 1. Press **Run the normal payment** and watch the six steps. A run takes about a minute.
 2. Press **Run the poisoned invoice** and watch step 4 stop it.
-3. Press **Audit the records** to check the receipts offline.
+3. Press **Run the redirected invoice** and watch step 4 stop a payment that every limit allows.
+4. Press **Audit the records** to check the receipts offline.
 
 **Inspect** opens every field behind a step.
 

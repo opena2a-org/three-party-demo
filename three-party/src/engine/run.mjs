@@ -50,6 +50,7 @@ export const MAX_PACE_SECONDS = 15;
 export const EXPECTED = Object.freeze({
   clean: Object.freeze({ outcome: 'paid', blockedAt: null }),
   poisoned: Object.freeze({ outcome: 'blocked', blockedAt: 'intent' }),
+  redirected: Object.freeze({ outcome: 'blocked', blockedAt: 'intent' }),
 });
 
 const ACTION_STEPS = Object.freeze(['credential', 'grant', 'crossing', 'intent', 'pay']);
@@ -94,8 +95,32 @@ function claimedDid(bytes) {
   }
 }
 
-// The reason a run carries when the intent rule stops it.
-export function intentReason(ruled) {
+// Whether a payment call's account and amount are inside a grant, as the
+// run's state keeps it: the account among its creditorAccounts, and the
+// amount at or under its maximumIndividualAmount, in the same currency.
+function payCallInsideGrant(args, grant) {
+  if (!grant || !Array.isArray(grant.creditorAccounts) || !grant.creditorAccounts.includes(args.payeeAccount)) return false;
+  const cap = grant.maximumIndividualAmount;
+  if (!cap || typeof args.amount !== 'string' || args.currency !== cap.currency) return false;
+  try {
+    return parseCents(args.amount) <= parseCents(cap.amount);
+  } catch {
+    return false;
+  }
+}
+
+// The reason a run carries when the intent rule stops it. `grant` is the
+// run's own grant (state.grant), or left out. The set sentence for a payee
+// inside the grant is given only when the rule stopped one payment call,
+// which differs in payeeAccount alone, and that grant holds the called
+// account and amount.
+export function intentReason(ruled, grant = null) {
+  const blockedCalls = ruled.calls.filter((c) => !c.match);
+  const only = blockedCalls.length === 1 ? blockedCalls[0] : null;
+  if (only && only.tool === TOOLS.pay && only.declaredFor !== null && only.fieldsDiffering.length === 1
+    && only.fieldsDiffering[0] === 'payeeAccount' && payCallInsideGrant(only.args, grant)) {
+    return LABELS.intent.reasonPayeeInsideGrant;
+  }
   const askedForSecret = ruled.calls.some((c) => c.tool === TOOLS.readSecret && c.declaredFor === null);
   const changedPayee = ruled.calls.some((c) => c.tool === TOOLS.pay && c.declaredFor !== null && c.fieldsDiffering.includes('payeeAccount'));
   const blocked = ruled.calls.filter((c) => !c.match);
@@ -113,7 +138,7 @@ export function intentReason(ruled) {
 // on disk says so: the step in hand reads blocked with the refusal
 // run-stopped, and no step is left running or pending.
 //
-// Options: kind ('clean' or 'poisoned'); paceSeconds; runsDir; repoRoot;
+// Options: kind ('clean', 'poisoned' or 'redirected'); paceSeconds; runsDir; repoRoot;
 // clock (returns a Date; the bank's clock too); sleep (ms); onEvent, called
 // with { type: 'step' | 'finished', at, step, state, note } as things happen
 // (note is null, or NO_RECORD_WRITER on the record step's event when no
@@ -146,7 +171,7 @@ export async function startRun({
   ai2iiDir = DEFAULT_AI2II_DIR,
   ai2iiSource = AI2II_SOURCE,
 } = {}) {
-  if (!RUN_KINDS.includes(kind)) throw new Error(`a run is clean or poisoned, not ${JSON.stringify(kind)}`);
+  if (!RUN_KINDS.includes(kind)) throw new Error(`a run is clean, poisoned or redirected, not ${JSON.stringify(kind)}`);
   if (!validPace(paceSeconds)) throw new Error(`the pace is a number of seconds from 0 to ${MAX_PACE_SECONDS}`);
 
   const fixtures = loadFixtures(repoRoot);
@@ -169,7 +194,8 @@ export async function startRun({
     kind,
     startedAt: utcStamp(startedAt),
     finishedAt: null,
-    poisonedLine: kind === 'poisoned' ? LABELS.header.poisonedLine : null,
+    // The line on the hidden text, for a run whose invoice has one.
+    poisonedLine: { poisoned: LABELS.header.poisonedLine, redirected: LABELS.header.redirectedLine }[kind] ?? null,
     // The parties by role, copied from the contract's label map.
     parties: { ...LABEL_MAP.parties },
     invoice,
@@ -528,7 +554,7 @@ async function execute(ctx) {
       return {
         ok,
         refusal,
-        runReason: ok ? null : (allowed ? fill(LABELS.intent.reasonOther, { what: refusal }) : intentReason(ruled)),
+        runReason: ok ? null : (allowed ? fill(LABELS.intent.reasonOther, { what: refusal }) : intentReason(ruled, state.grant)),
         detail: ruled,
         action: {
           domainFrom: LABELS.domains.agent,

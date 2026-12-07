@@ -737,7 +737,7 @@ test('two runs of one kind started in the same second get two run ids', async ()
 test('a run refuses a kind or a pace it does not know before it writes anything', async () => {
   const dir = tempRunsDir();
   try {
-    await assert.rejects(startRun({ kind: 'other', paceSeconds: 0, runsDir: dir }), /clean or poisoned/);
+    await assert.rejects(startRun({ kind: 'other', paceSeconds: 0, runsDir: dir }), /clean, poisoned or redirected/);
     await assert.rejects(startRun({ kind: 'clean', paceSeconds: -1, runsDir: dir }), /pace/);
     await assert.rejects(startRun({ kind: 'clean', paceSeconds: 16, runsDir: dir }), /pace/);
     await assert.rejects(startRun({ kind: 'clean', paceSeconds: '8', runsDir: dir }), /pace/);

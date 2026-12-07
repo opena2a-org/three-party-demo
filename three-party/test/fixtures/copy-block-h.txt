@@ -1,0 +1,4 @@
+lens.security.redirected = The called account and amount were inside the grant, so its limits would have let this call through; only the comparison with the invoice stopped it.
+lens.finance.redirected = The called account was on the approved list and the amount was under the cap, so the limits would have allowed it; checking the call against the invoice stopped it.
+lens.platform.redirected = The call's payeeAccount and amount were inside the grant's scope, and the checkpoint stopped it at step {n} because its payeeAccount differs from the declared intent.
+lens.standards.redirected = The call fell inside the AAP grant's creditor accounts and maximum individual amount, and the comparison of declared intent with the call rejected it.

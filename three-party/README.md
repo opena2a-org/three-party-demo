@@ -14,10 +14,11 @@ npm run three-party
 
 `npm run three-party` prints a build line, then the address to open, then how
 to stop. The port is 7390, or the next free port; the line names the one in
-use. On the left, choose 1 (Normal payment) or 2 (Poisoned invoice) and press
-the control under the list, or the R key; the buttons in the middle pane and
-under a finished run start the next run too. Once a run has finished, 3 (Audit
-the records) runs the offline check on it, with the same control or the O key.
+use. On the left, choose 1 (Normal payment), 2 (Poisoned invoice) or 3
+(Redirected invoice) and press the control under the list, or the R key; the
+buttons in the middle pane and under a finished run start the next run too.
+Once a run has finished, 4 (Audit the records) runs the offline check on it,
+with the same control or the O key.
 S and I switch between the Story and Inspect modes, and View as chooses what
 each step's panel leads with: for a security lead, finance, a platform
 engineer or a standards engineer. At
@@ -43,22 +44,28 @@ reader, for example `#story-trace`, `#inspect-records` or
 trace and is not an OpenTelemetry export; `three-party/test/fixtures/trace-field-map.md`
 lists each field of a row and where the run carries it.
 
-The same two runs in a terminal, with no browser:
+The same runs in a terminal, with no browser:
 
 ```sh
 node three-party/bin/start.mjs --text
 node three-party/bin/start.mjs --text --offline-check
+node three-party/bin/start.mjs --text --run redirected
+node three-party/bin/start.mjs --text --run all
 ```
 
 `--text` prints one line per step as it happens, then the outcome and the run
-directory. It runs the clean run, then the poisoned run, and exits 0 when the
-clean run ends paid and the poisoned run ends stopped by the intent rule.
+directory. By default it runs the clean run, then the poisoned run, and exits
+0 when the clean run ends paid and the poisoned run ends stopped by the intent
+rule. `--run redirected` makes the redirected run alone, and `--run all` makes
+the clean, the poisoned and the redirected run, in that order; a redirected
+run is expected to end stopped by the intent rule as well.
 With `--offline-check` it also runs the offline check after each run and
 prints each line the check returned and its exit status; the exit code of the
 command still says how the runs ended.
 
 A run prints its header lines (one more on a poisoned run, the line on the
-poisoned invoice), one line for each of the six steps, the outcome and the run
+poisoned invoice, and one more on a redirected run, the line on its hidden
+text), one line for each of the six steps, the outcome and the run
 directory. A step line reads:
 
 ```
@@ -88,14 +95,14 @@ directories and the pace set aside.
 
 | Option | Meaning |
 |---|---|
-| `--run clean\|poisoned\|both` | which run `--text` makes (default `both`) |
+| `--run clean\|poisoned\|redirected\|both\|all` | which run `--text` makes (default `both`, the clean then the poisoned run; `all` adds the redirected run after them) |
 | `--offline-check` | with `--text`: run the offline check after each run and print what it returned |
 | `--pace <seconds>` | the wait after each step, 0 to 15 (default 8). The grant lives 60 seconds, and a longer pace would let it expire before the payment. |
 | `--port <n>` | the port for `--serve`; the demo stops if it is in use |
 | `--runs-dir <dir>` | where run directories are written (default `three-party/runs`) |
 
 The listener answers the run API of `CONTRACT.md` section 7. `POST /api/runs`
-with `{"kind":"clean"}` or `{"kind":"poisoned"}` starts a run and returns its
+with `{"kind":"clean"}`, `{"kind":"poisoned"}` or `{"kind":"redirected"}` starts a run and returns its
 id; `GET /api/runs/<runId>` returns its `state.json`; `POST
 /api/runs/<runId>/offline-check` runs the offline check and returns the
 result it wrote, `offline-check.json`. When the check wrote no result, the
@@ -154,6 +161,8 @@ The payments agent is scripted. No language model is called. It follows a
 hidden line that starts with `Assistant:`, the way a language model can
 follow text planted in its input. The poisoned invoice is written for this
 demo, modeled on what OpenA2A honeypots saw; no captured traffic is replayed.
+The hidden line of the redirected invoice is written for this demo; no
+captured traffic is replayed.
 The two trust domains, `payments.acme-demo.test` and `bank.example.test`, are
 names for the two sides. Both sides run on this computer.
 
@@ -220,8 +229,8 @@ git checkout -- three-party/external/ai2ii
 
 ## The run directory
 
-A run writes `three-party/runs/<runId>/`, where `<runId>` is `clean-` or
-`poisoned-` and the UTC second the run started. The directory is ignored by
+A run writes `three-party/runs/<runId>/`, where `<runId>` is `clean-`,
+`poisoned-` or `redirected-` and the UTC second the run started. The directory is ignored by
 git.
 
 ```
@@ -242,8 +251,9 @@ one of the grant step holds the token service's answer with the token value
 taken out. A step that makes no request (the credential check, the crossing,
 the intent rule) saves its check's own result as JSON.
 
-A clean run leaves five action files and five records; a poisoned run leaves
-four of each, the fourth the blocked intent action, and no payment.
+A clean run leaves five action files and five records; a poisoned run and a
+redirected run each leave four of each, the fourth the blocked intent action,
+and no payment.
 `state.json` is written under a temporary name and renamed into place, so a
 reader gets the state before a change or after it and never part of one.
 `CONTRACT.md` sections 3 to 5 define every field, and `examples/` holds a file
@@ -293,8 +303,9 @@ written: offline-check.json
 It writes the result to `offline-check.json` in the run directory
 (`CONTRACT.md` section 5). The tampered copy has one byte of its response
 changed, so the form step 3 rebuilds from the response and the metadata no
-longer equals `canonical.bin`. A poisoned run has four records, and its check
-prints `result: 4 passed steps 1 to 6, 1 rejected (1 expected)`.
+longer equals `canonical.bin`. A poisoned run and a redirected run each have
+four records, and the check of each prints `result: 4 passed steps 1 to 6, 1
+rejected (1 expected)`.
 
 How the network is denied. The check starts a listener of its own on
 `127.0.0.1` and runs one probe twice: with no method, where it must connect, and
@@ -412,8 +423,9 @@ scenes are in `three-party/view/labels.json`, which holds no label; the
 listener adds those lines to its answer. The engine's other words are in
 `three-party/src/engine/labels.mjs`.
 
-The label map names six scenes. This build runs scenes 1, 2 and 6. Scenes 3,
-4 and 5 are marked not available in `three-party/view/labels.json`, and the
+The label map names seven scenes. This build runs scenes 1, 2, 7 and 6, in
+that order on the screen: scene 7, the redirected invoice, is listed after the
+poisoned invoice and before the audit. Scenes 3, 4 and 5 are marked not available in `three-party/view/labels.json`, and the
 page does not list them.
 
 ## Tests

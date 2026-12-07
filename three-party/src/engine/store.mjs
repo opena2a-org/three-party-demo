@@ -8,8 +8,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-export const RUN_KINDS = Object.freeze(['clean', 'poisoned']);
-export const RUN_ID = /^(clean|poisoned)-[0-9]{8}T[0-9]{6}Z$/;
+export const RUN_KINDS = Object.freeze(['clean', 'poisoned', 'redirected']);
+export const RUN_ID = /^(clean|poisoned|redirected)-[0-9]{8}T[0-9]{6}Z$/;
 
 // RFC 3339 UTC to the second: 2026-11-15T12:00:00Z.
 export function utcStamp(date) {
@@ -55,7 +55,7 @@ const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 // kind and the second it started, so a run of the same kind started within
 // the same second waits for the next one.
 export async function createRunDir({ runsDir, kind, clock }) {
-  if (!RUN_KINDS.includes(kind)) throw new Error(`a run is clean or poisoned, not ${JSON.stringify(kind)}`);
+  if (!RUN_KINDS.includes(kind)) throw new Error(`a run is clean, poisoned or redirected, not ${JSON.stringify(kind)}`);
   fs.mkdirSync(runsDir, { recursive: true });
   for (let attempt = 0; attempt < 8; attempt += 1) {
     const startedAt = clock();

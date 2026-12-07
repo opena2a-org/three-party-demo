@@ -1,13 +1,15 @@
 // Labels by specification name, parties as roles, and stand-ins said where
-// they appear, on the three main screens (start, run, offline check) of both
-// runs. What a screen shows for a part or a party is a string of the label
+// they appear, on the three main screens (start, run, offline check) of the
+// three runs. What a screen shows for a part or a party is a string of the label
 // map the server answers; the company names, DIDs and domains of the
 // fixtures show where a file of the run is shown as it was written, under
 // the map's note on test identifiers, and nowhere else.
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { launchChrome, openView, runAndWait, examplesWith, makeZip, removeTempDirs, COPY, LABELS, CONTRACT_LABELS, CLEAN_DONE, POISONED } from './support/view-helpers.mjs';
+import { launchChrome, openView, runAndWait, examplesWith, makeZip, removeTempDirs, example, COPY, LABELS, CONTRACT_LABELS, CLEAN_DONE, POISONED } from './support/view-helpers.mjs';
+
+const REDIRECTED = example('state-redirected-blocked.json');
 
 let browser;
 before(async () => { browser = await launchChrome(); });
@@ -17,9 +19,9 @@ after(async () => { await browser?.close(); removeTempDirs(); });
 // themselves carry.
 const FIXTURE_WORDS = ['Northwind', 'Lakeside', 'acme', 'Example Bank', 'example.test'];
 const identifiersOf = (state) => [state.invoice.from, state.invoice.payTo.name, state.agent.did, state.agent.domain, state.steps[2].detail.from, state.steps[2].detail.to, state.steps[0].detail.issuer];
-const NAMES = [...new Set([...FIXTURE_WORDS, ...identifiersOf(CLEAN_DONE), ...identifiersOf(POISONED)])];
+const NAMES = [...new Set([...FIXTURE_WORDS, ...identifiersOf(CLEAN_DONE), ...identifiersOf(POISONED), ...identifiersOf(REDIRECTED)])];
 
-const RUNS = [['clean', 'paid', CLEAN_DONE], ['poisoned', 'blocked', POISONED]];
+const RUNS = [['clean', 'paid', CLEAN_DONE], ['poisoned', 'blocked', POISONED], ['redirected', 'blocked', REDIRECTED]];
 
 // The text a viewer reads, and the same text with the panes that show the
 // run as written taken out: the body of each artifact pane and the metadata
@@ -83,7 +85,7 @@ test('the start screen: the orientation and the inspector name the parts by spec
   }
 });
 
-test('parties as roles: on the start, run and offline check screens of both runs, in Story and in Inspect, the rendered text names no company, DID or domain of the fixtures outside the panes that show the run as written', async () => {
+test('parties as roles: on the start, run and offline check screens of the three runs, in Story and in Inspect, the rendered text names no company, DID or domain of the fixtures outside the panes that show the run as written', async () => {
   for (const [kind, outcome] of RUNS) {
     const view = await openView(browser);
     const { page } = view;
